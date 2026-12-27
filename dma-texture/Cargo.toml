@@ -1,0 +1,14 @@
+[package]
+name = "dma-texture"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+ash = { version = "0.38", default-features = false }
+iced_wgpu = { git = "https://github.com/enz1m/enzim-iced.git", rev = "33228146c7c765be4fe168e30e74e7189adb517c", default-features = false }
+gstreamer = "0.23"
+gstreamer-allocators = "0.23"
+gstreamer-video = "0.23"
+rustix = { version = "1", features = ["event"] }

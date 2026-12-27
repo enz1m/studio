@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.enzim.Studio</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Studio</name>
+  <summary>Record and edit screen demonstrations</summary>
+  <description>
+    <p>Record a window or your screen, add a voice-over and trim the pauses. Smooth the pointer, frame the picture and add captions. Export your demo as MP4, WebM, GIF or ProRes.</p>
+    <p>Automatic zooms based on clicks need enzimOS and your permission. On other desktops you can place zooms by hand. Studio can also suggest zooms from changes in the picture.</p>
+    <p>The default library and export folder is Studio in Videos. With the local enzimOS AI service, Studio can suggest covers for private data. It can miss something. Watch the video before you share it.</p>
+  </description>
+  <developer id="dev.enzim"><name>enzUI contributors</name></developer>
+  <launchable type="desktop-id">dev.enzim.Studio.desktop</launchable>
+  <url type="homepage">https://github.com/enz1m/studio</url>
+  <url type="bugtracker">https://github.com/enz1m/studio/issues</url>
+  <screenshots>
+    <screenshot type="default"><caption>Editing a demonstration with zooms</caption><image>https://raw.githubusercontent.com/enz1m/studio/main/docs/screenshots/editor.png</image></screenshot>
+    <screenshot><caption>Choosing what to record</caption><image>https://raw.githubusercontent.com/enz1m/studio/main/docs/screenshots/record.png</image></screenshot>
+    <screenshot><caption>Choosing a background and frame</caption><image>https://raw.githubusercontent.com/enz1m/studio/main/docs/screenshots/look.png</image></screenshot>
+    <screenshot><caption>Editing captions in dark mode</caption><image>https://raw.githubusercontent.com/enz1m/studio/main/docs/screenshots/captions.png</image></screenshot>
+    <screenshot><caption>Exporting a video</caption><image>https://raw.githubusercontent.com/enz1m/studio/main/docs/screenshots/export.png</image></screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-27"><description><p>First release with screen recording, editing and video export.</p></description></release>
+  </releases>
+</component>

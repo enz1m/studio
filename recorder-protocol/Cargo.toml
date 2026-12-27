@@ -1,0 +1,11 @@
+[package]
+name = "recorder-protocol"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+wayland-backend = "0.3"
+wayland-client = "0.31"
+wayland-scanner = "0.31"

@@ -1,0 +1,117 @@
+diff -ru a/src/gst/gstpipewiresrc.c b/src/gst/gstpipewiresrc.c
+--- a/src/gst/gstpipewiresrc.c
++++ b/src/gst/gstpipewiresrc.c
+@@ -708,6 +708,47 @@
+   return transform_map[transform_value];
+ }
+ 
++/* Describes the pointer beside the picture: its hotspot, and its bitmap whenever
++ * that changed. The number of the bitmap tells whether it did. */
++static void
++add_pointer_param (GstPipeWireSrc *pwsrc, GstVideoRegionOfInterestMeta *meta,
++    const struct spa_meta_cursor *cursor, gsize size)
++{
++  const struct spa_meta_bitmap *bitmap = NULL;
++  GstStructure *s = gst_structure_new ("pointer",
++      "visible", G_TYPE_BOOLEAN, cursor->id != 0,
++      "hotspot-x", G_TYPE_INT, cursor->hotspot.x,
++      "hotspot-y", G_TYPE_INT, cursor->hotspot.y, NULL);
++
++  if (cursor->id != 0 && cursor->bitmap_offset >= sizeof (*cursor) &&
++      cursor->bitmap_offset + sizeof (*bitmap) <= size)
++    bitmap = SPA_PTROFF (cursor, cursor->bitmap_offset, struct spa_meta_bitmap);
++
++  if (bitmap && bitmap->format != 0 && bitmap->stride > 0 && bitmap->size.height <= 1024 &&
++      bitmap->offset >= sizeof (*bitmap)) {
++    gsize length = (gsize) bitmap->stride * bitmap->size.height;
++
++    if (cursor->bitmap_offset + bitmap->offset + length <= size) {
++      const guint8 *pixels = SPA_PTROFF (bitmap, bitmap->offset, const guint8);
++
++      if (pwsrc->pointer_bitmap == NULL ||
++          gst_buffer_get_size (pwsrc->pointer_bitmap) != length ||
++          gst_buffer_memcmp (pwsrc->pointer_bitmap, 0, pixels, length) != 0) {
++        gst_clear_buffer (&pwsrc->pointer_bitmap);
++        pwsrc->pointer_bitmap = gst_buffer_new_memdup (pixels, length);
++        pwsrc->pointer_picture++;
++      }
++      gst_structure_set (s,
++          "picture", G_TYPE_UINT, pwsrc->pointer_picture,
++          "width", G_TYPE_INT, bitmap->size.width,
++          "height", G_TYPE_INT, bitmap->size.height,
++          "stride", G_TYPE_INT, bitmap->stride,
++          "bitmap", GST_TYPE_BUFFER, pwsrc->pointer_bitmap, NULL);
++    }
++  }
++  gst_video_region_of_interest_meta_add_param (meta, s);
++}
++
+ static GstBuffer *dequeue_buffer(GstPipeWireSrc *pwsrc)
+ {
+   struct pw_buffer *b;
+@@ -810,10 +851,13 @@
+   }
+ 
+   cursor = data->cursor;
+-  if (cursor && cursor->id != 0) {
+-    /* TODO: at some point, maybe we can figure out width and height from the bitmap,
+-     * and even add that to the meta itself */
+-    gst_buffer_add_video_region_of_interest_meta (buf, "cursor", cursor->position.x, cursor->position.y, 0, 0);
++  if (cursor) {
++    struct spa_meta *spa = spa_buffer_find_meta (b->buffer, SPA_META_Cursor);
++    GstVideoRegionOfInterestMeta *meta =
++        gst_buffer_add_video_region_of_interest_meta (buf, "cursor", cursor->position.x, cursor->position.y, 0, 0);
++
++    if (meta && spa)
++      add_pointer_param (pwsrc, meta, cursor, spa->size);
+   }
+ 
+   if (pwsrc->is_rawvideo) {
+@@ -883,7 +927,8 @@
+     gst_buffer_add_parent_buffer_meta (buf, data->buf);
+   gst_buffer_unref (data->buf);
+ 
+-  if (gst_buffer_get_size(buf) == 0)
++  /* An empty buffer still tells where the pointer went. */
++  if (gst_buffer_get_size(buf) == 0 && cursor == NULL)
+   {
+     GST_ERROR_OBJECT(pwsrc, "Buffer is empty, dropping this");
+     gst_buffer_unref(buf);
+@@ -1614,12 +1659,16 @@
+       buf = dequeue_buffer (pwsrc);
+       GST_LOG_OBJECT (pwsrc, "popped buffer %p", buf);
+       if (buf != NULL) {
+-        if (pwsrc->resend_last || pwsrc->keepalive_time > 0) {
++        if ((pwsrc->resend_last || pwsrc->keepalive_time > 0) && gst_buffer_get_size (buf) > 0) {
++          GstVideoRegionOfInterestMeta *pointer;
+           GstClock *clock;
+           GstBuffer *old;
+ 
+           old = pwsrc->last_buffer;
+           pwsrc->last_buffer = gst_buffer_copy (buf);
++          /* The pointer may be elsewhere by the time this is sent again. */
++          while ((pointer = (GstVideoRegionOfInterestMeta *) gst_buffer_get_meta (pwsrc->last_buffer, GST_VIDEO_REGION_OF_INTEREST_META_API_TYPE)))
++            gst_buffer_remove_meta (pwsrc->last_buffer, GST_META_CAST (pointer));
+           gst_buffer_unref (old);
+           gst_buffer_add_parent_buffer_meta (pwsrc->last_buffer, buf);
+ 
+@@ -1724,6 +1773,7 @@
+   pw_thread_loop_lock (pwsrc->stream->core->loop);
+   pwsrc->eos = false;
+   gst_buffer_replace (&pwsrc->last_buffer, NULL);
++  gst_clear_buffer (&pwsrc->pointer_bitmap);
+   gst_caps_replace(&pwsrc->caps, NULL);
+   gst_caps_replace(&pwsrc->possible_caps, NULL);
+   pwsrc->transform_value = UINT32_MAX;
+diff -ru a/src/gst/gstpipewiresrc.h b/src/gst/gstpipewiresrc.h
+--- a/src/gst/gstpipewiresrc.h
++++ b/src/gst/gstpipewiresrc.h
+@@ -83,6 +83,8 @@
+   GstClockTime max_latency;
+ 
+   GstBuffer *last_buffer;
++  GstBuffer *pointer_bitmap;
++  guint pointer_picture;
+   GstClockTime last_buffer_clock_time;
+ 
+   enum spa_meta_videotransform_value transform_value;

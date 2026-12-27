@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Studio
+GenericName=Screen Recorder
+Comment=Record your screen and turn it into a finished video
+Exec=enzim-studio %f
+Icon=dev.enzim.Studio
+Terminal=false
+StartupNotify=true
+StartupWMClass=dev.enzim.Studio
+Categories=AudioVideo;Recorder;Video;
+MimeType=video/mp4;video/quicktime;video/webm;video/x-matroska;
+Keywords=screen;recorder;demo;screencast;screenshot;zoom;cursor;video;

@@ -1,0 +1,81 @@
+{
+  "app-id": "dev.enzim.Studio",
+  "branch": "stable",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "enzim-studio",
+  "finish-args": [
+    "--device=dri",
+    "--socket=wayland",
+    "--socket=pulseaudio",
+    "--talk-name=org.a11y.Bus",
+    "--talk-name=org.kde.StatusNotifierWatcher",
+    "--talk-name=dev.enzim.AI1",
+    "--talk-name=dev.enzim.Settings",
+    "--filesystem=xdg-videos/Studio:create",
+    "--filesystem=xdg-run/enzui/center.sock:ro",
+    "--filesystem=~/.local/state/enzui/apps/dev.enzim.Studio.credential.json:ro"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin"
+  },
+  "modules": [
+    {
+      "name": "pipewire-source",
+      "buildsystem": "simple",
+      "build-commands": [
+        "meson setup _build --buildtype=release --auto-features=disabled -Dgstreamer=enabled -Dgstreamer-device-provider=enabled -Dsession-managers=[] -Dexamples=disabled -Dtests=disabled",
+        "ninja -C _build src/gst/libgstpipewire.so",
+        "strip --strip-unneeded -R .comment _build/src/gst/libgstpipewire.so",
+        "install -Dm755 _build/src/gst/libgstpipewire.so /app/lib/gstreamer-1.0/libgstpipewire.so",
+        "install -Dm644 COPYING /app/share/licenses/dev.enzim.Studio/pipewire/COPYING"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://gitlab.freedesktop.org/pipewire/pipewire/-/archive/1.6.11/pipewire-1.6.11.tar.gz",
+          "sha256": "f3f70c4af173cc93d05070a9d412efe3ef5889bdf4ac32298e2c0d9ae1350559"
+        },
+        {
+          "type": "patch",
+          "path": "pipewire-pointer.patch"
+        }
+      ]
+    },
+    {
+      "name": "studio",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --locked --offline --release --jobs \"${FLATPAK_BUILDER_N_JOBS:-2}\"",
+        "install -Dm755 target/release/enzim-studio /app/bin/enzim-studio",
+        "target/release/enzim-studio --export-agent-manifest > agent.json",
+        "install -Dm644 agent.json /app/share/enzui/agent-apps/dev.enzim.Studio.json",
+        "install -Dm644 packaging/flatpak/dev.enzim.Studio.desktop /app/share/applications/dev.enzim.Studio.desktop",
+        "install -Dm644 packaging/flatpak/dev.enzim.Studio.metainfo.xml /app/share/metainfo/dev.enzim.Studio.metainfo.xml",
+        "install -Dm644 assets/studio.svg /app/share/icons/hicolor/scalable/apps/dev.enzim.Studio.svg",
+        "install -Dm644 LICENSE /app/share/licenses/dev.enzim.Studio/LICENSE",
+        "install -Dm644 assets/fonts/Inter-LICENSE.txt /app/share/licenses/dev.enzim.Studio/Inter-LICENSE.txt",
+        "install -Dm644 packaging/flatpak/RUST-NOTICES.txt /app/share/licenses/dev.enzim.Studio/RUST-NOTICES.txt",
+        "install -Dm644 THIRD-PARTY.md /app/share/licenses/dev.enzim.Studio/THIRD-PARTY.md"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/enz1m/studio.git",
+          "commit": "@ENZIM_SOURCE_COMMIT@",
+          "disable-submodules": true
+        },
+        {
+          "type": "archive",
+          "url": "https://github.com/enz1m/studio/releases/download/v0.1.0/studio-cargo-vendor-0.1.0.tar.xz",
+          "sha256": "68c5fe19d8dc2a9ed768f0f31884e8eb0b6164d24c3cd1cd62fcf575f6815a20",
+          "strip-components": 1
+        }
+      ]
+    }
+  ]
+}
