@@ -1871,6 +1871,7 @@ impl Studio {
                 }
             }
             Message::OpenCues => {
+                let title = tr("cue-open");
                 let folder = editor.project.folder.clone();
                 let filter = ashpd::desktop::file_chooser::FileFilter::new("SRT, WebVTT")
                     .glob("*.srt")
@@ -1882,9 +1883,7 @@ impl Studio {
                 return Task::perform(
                     async move {
                         use std::io::Read as _;
-                        let Some(path) =
-                            looks::ask(tr("cue-open"), filter).await.map_err(|_| ())?
-                        else {
+                        let Some(path) = looks::ask(title, filter).await.map_err(|_| ())? else {
                             return Ok(None);
                         };
                         let mut text = String::new();
