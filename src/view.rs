@@ -87,11 +87,8 @@ pub fn root(studio: &Studio, id: window::Id) -> View<'_> {
                 .as_ref()
                 .map(|notice| enz_toast(notice, Message::Forget).into_element())
                 .or_else(|| {
-                    studio.lost.as_ref().map(|_| {
-                        enz_toast(tr("look-removed"), Message::Forget)
-                            .action(tr("undo"), Message::FindLook)
-                            .into_element()
-                    })
+                    (!studio.look_toast.is_empty())
+                        .then(|| studio.look_toast.view().map(Message::LookToast))
                 }),
             ToastOverlayPlacement::default(),
         ),

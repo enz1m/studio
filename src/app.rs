@@ -28,6 +28,7 @@ use enzui_widgets::context_menu_host::{ContextMenuEvent, ContextMenuState, apply
 use enzui_widgets::popover;
 use enzui_widgets::single_instance::SingleInstance;
 use enzui_widgets::title_bar_gesture::WindowCommand;
+use enzui_widgets::toast_host::{ToastEvent, ToastHost, ToastId, ToastSpec};
 use iced::advanced::widget::{Id, operate};
 use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::image::Handle;
@@ -251,7 +252,7 @@ pub enum Message {
     KeepLook,
     UseLook(PathBuf),
     RemoveLook(PathBuf),
-    FindLook,
+    LookToast(ToastEvent),
     ZoomByItself,
     ClearAuto,
     Remove,
@@ -336,7 +337,8 @@ pub struct Studio {
     pub mirror: Option<Handle>,
     pub looks: Vec<(PathBuf, Kept)>,
     /// A look that was removed and can still be brought back.
-    pub lost: Option<PathBuf>,
+    lost: Option<(ToastId, PathBuf)>,
+    pub look_toast: ToastHost,
     pub tab: Tab,
     pub export_open: bool,
     pub settings: Settings,
@@ -418,6 +420,7 @@ impl Studio {
             mirror: None,
             looks: looks::list(&looks::folder()),
             lost: None,
+            look_toast: ToastHost::new(),
             tab: Tab::default(),
             export_open: false,
             settings: Settings {
@@ -535,7 +538,8 @@ impl Studio {
 
     fn forget(&mut self) {
         self.aside = None;
-        if let Some(look) = self.lost.take() {
+        if let Some((id, look)) = self.lost.take() {
+            self.look_toast.dismiss(id);
             looks::remove(&look);
         }
     }
@@ -659,6 +663,16 @@ impl Studio {
                 Subscription::none()
             },
             self.agent_subscription(),
+            match self.look_toast.next_expiry() {
+                Some(deadline) => Subscription::run_with(deadline, |deadline| {
+                    let deadline = *deadline;
+                    iced::futures::stream::once(async move {
+                        tokio::time::sleep_until(deadline.into()).await;
+                        Message::LookToast(ToastEvent::Tick(Instant::now()))
+                    })
+                }),
+                None => Subscription::none(),
+            },
             if playing {
                 window::frames().map(Message::Frame)
             } else {
@@ -1248,6 +1262,20 @@ impl Studio {
                     },
                 );
             }
+            Message::LookToast(event) => {
+                let undo = matches!(event, ToastEvent::Action(..));
+                let resolved = self.look_toast.update(event);
+                if let Some((id, path)) = &self.lost
+                    && resolved.contains(id)
+                {
+                    if undo {
+                        self.looks = looks::list(&looks::folder());
+                    } else {
+                        looks::remove(path);
+                    }
+                    self.lost = None;
+                }
+            }
             Message::Forget => {
                 self.notice = None;
                 self.forget();
@@ -1611,6 +1639,9 @@ impl Studio {
                 }
                 _ => {}
             }
+        }
+        if matches!(message, Message::KeepLook | Message::RemoveLook(_)) {
+            self.forget();
         }
         let Some(editor) = &mut self.editor else {
             return Task::none();
@@ -2090,7 +2121,6 @@ impl Studio {
             }
             Message::KeepLook => {
                 let folder = looks::folder();
-                self.lost.take().iter().for_each(|look| looks::remove(look));
                 let named = |n: usize| tr_with("look-name", &[("number", &n.to_string())]);
                 let free = |name: &String| self.looks.iter().all(|(_, look)| look.name != *name);
                 let name = (1..).map(named).find(free).unwrap_or_default();
@@ -2114,14 +2144,14 @@ impl Studio {
                 }
             }
             Message::RemoveLook(path) => {
-                self.forget();
                 self.notice = None;
                 self.looks.retain(|(other, _)| *other != path);
-                self.lost = Some(path);
-            }
-            Message::FindLook => {
-                self.lost = None;
-                self.looks = looks::list(&looks::folder());
+                let id = self.look_toast.push(
+                    ToastSpec::new(tr("look-removed"))
+                        .show_icon(false)
+                        .action_label(tr("undo")),
+                );
+                self.lost = Some((id, path));
             }
             Message::ZoomByItself => editor.zoom_by_itself(),
             Message::ClearAuto => {
