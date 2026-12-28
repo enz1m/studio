@@ -1382,13 +1382,9 @@ impl Studio {
                     .mimetype("video/quicktime")
                     .mimetype("video/webm")
                     .mimetype("video/x-matroska");
+                let title = tr("open-video-title");
                 return Task::perform(
-                    async move {
-                        looks::ask(tr("open-video-title"), filter)
-                            .await
-                            .ok()
-                            .flatten()
-                    },
+                    async move { looks::ask(title, filter).await.ok().flatten() },
                     |chosen| match chosen {
                         Some(path) => Message::OpenPath(path),
                         None => Message::Settle,
