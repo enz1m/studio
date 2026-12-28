@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.2 — 2026-12-28
+
+- The Undo message now goes away after you remove a look.
+
 ## 0.1.1 — 2026-12-28
 
 - The caption picker now uses your language.
