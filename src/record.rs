@@ -766,7 +766,7 @@ const ENCODERS: [&str; 4] = [
     "glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12 ! \
      nvh264enc rc-mode=constqp qp-const=20 gop-size=10",
     "videoconvert n-threads=4 ! video/x-raw,format=NV12,colorimetry=bt709 ! \
-     x264enc pass=qual quantizer=20 speed-preset=ultrafast key-int-max=10",
+     x264enc pass=qual quantizer=20 vbv-buf-capacity=0 speed-preset=ultrafast key-int-max=10",
 ];
 
 /// The encoders that work here, best first. The first call tries them all.

@@ -819,7 +819,7 @@ const ENCODERS: [(&str, &str); 5] = [
     ),
     (
         "x264enc",
-        "x264enc pass=qual quantizer=18 speed-preset=fast key-int-max=120",
+        "x264enc pass=qual quantizer=18 vbv-buf-capacity=0 speed-preset=fast key-int-max=120",
     ),
     ("openh264enc", "openh264enc bitrate=12000000 gop-size=120"),
 ];
