@@ -2613,8 +2613,12 @@ fn export<'a>(studio: &'a Studio, editor: &'a Editor) -> View<'a> {
                     .push(choice(sizes, settings.short, Message::ExportSize))
                     .push(heading("export-rate"))
                     .push(choice(rates, settings.rate, Message::ExportRate));
-                if settings.format == Format::WebM {
-                    page = page.push(heading("export-slow"));
+                if matches!(settings.format, Format::WebM | Format::Gif) {
+                    page = page.push(heading(if settings.format == Format::Gif {
+                        "export-gif-tip"
+                    } else {
+                        "export-slow"
+                    }));
                 } else if matches!(settings.format, Format::ProRes | Format::Mp4) {
                     let [w, h] = editor.plan.size(settings.short);
                     // ProRes 422 targets about 147 Mbit/s at 1080p30. Use a
@@ -2673,7 +2677,7 @@ fn export<'a>(studio: &'a Studio, editor: &'a Editor) -> View<'a> {
                     ));
                 }
             }
-            if !matches!(state, Some(Export::Done(_))) {
+            if !matches!(state, Some(Export::Done(..))) {
                 let folder = near(studio.folder());
                 page = page.push(
                     enz_text(tr_with("export-folder", &[("folder", &folder)]))
@@ -2692,7 +2696,29 @@ fn export<'a>(studio: &'a Studio, editor: &'a Editor) -> View<'a> {
                 ButtonKind::Accent,
             ));
             match state {
-                Some(Export::Done(path) | Export::Partial(path, _)) => {
+                Some(Export::Done(path, ..) | Export::Partial(path, _)) => {
+                    if let Some(Export::Done(_, Some(bytes))) = state {
+                        let size = match *bytes as f64 {
+                            n if n >= 1e9 => format!("{:.1} GB", n / 1e9),
+                            n if n >= 1e6 => format!("{:.1} MB", n / 1e6),
+                            n => format!("{:.0} KB", (n / 1e3).ceil()),
+                        };
+                        page = page.push(
+                            enz_text(tr_with(
+                                "export-measured",
+                                &[
+                                    (
+                                        "file",
+                                        &path.file_name().unwrap_or_default().to_string_lossy(),
+                                    ),
+                                    ("size", &size),
+                                ],
+                            ))
+                            .size(TextSize::Footnote)
+                            .tone(TextTone::Muted)
+                            .into_element(),
+                        );
+                    }
                     if let Some(Export::Partial(_, notice)) = state {
                         page = page.push(heading(notice));
                     }

@@ -126,7 +126,8 @@ pub fn start(
                     },
                 ));
             }
-            Ok::<_, Problem>(Export::Done(to))
+            let bytes = std::fs::metadata(&to).ok().map(|file| file.len());
+            Ok::<_, Problem>(Export::Done(to, bytes))
         });
         let state = match made {
             Ok(state) => state,

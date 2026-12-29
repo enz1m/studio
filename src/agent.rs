@@ -985,7 +985,7 @@ impl Studio {
         let export = self.jobs.export.as_ref().map(|(folder, export)| {
             let (state, part, file) = match export {
                 Export::Running(part) => ("running", *part, None),
-                Export::Done(path) => ("done", 1., Some(path)),
+                Export::Done(path, ..) => ("done", 1., Some(path)),
                 Export::Partial(path, _) => ("done", 1., Some(path)),
                 Export::Failed(_) => ("failed", 0., None),
             };

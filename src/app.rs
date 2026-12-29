@@ -117,7 +117,7 @@ impl<T> std::fmt::Debug for Once<T> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Export {
     Running(f32),
-    Done(PathBuf),
+    Done(PathBuf, Option<u64>),
 
     Partial(PathBuf, &'static str),
     Failed(&'static str),
@@ -1591,7 +1591,7 @@ impl Studio {
                 let cancelled = self.cancel.load(Ordering::Relaxed);
                 if !cancelled && !self.export_open {
                     match &state {
-                        Export::Done(path) => {
+                        Export::Done(path, ..) => {
                             self.notice = Some(tr_with(
                                 "export-done",
                                 &[("folder", &path.display().to_string())],
