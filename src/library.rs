@@ -273,6 +273,15 @@ pub fn is_video_path(path: &Path) -> bool {
         .is_some_and(|ext| VIDEO_EXTENSIONS.iter().any(|v| ext.eq_ignore_ascii_case(v)))
 }
 
+/// Copies a file that the person chose, which can be on a network folder.
+pub(crate) fn copy_file(from: &Path, to: &Path) -> std::io::Result<u64> {
+    let _opened = std::fs::File::open(from)?;
+    // The kernel's SMB client fills what a file gained since its folder was
+    // listed with zeros, unless its name is looked up after opening it.
+    let _ = std::fs::symlink_metadata(from);
+    std::fs::copy(from, to)
+}
+
 /// Copies an existing video into a new Studio project in `library` without
 /// changing the original file.
 ///
@@ -301,7 +310,7 @@ pub fn import_video(
     let result = (|| -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
         let media_name = format!("video.{ext}");
         let dest = folder.join(&media_name);
-        std::fs::copy(source, &dest)?;
+        copy_file(source, &dest)?;
         let reader = Reader::open(&dest)?;
         let [width, height] = reader.dimensions().ok_or("no decodable video frames")?;
         let duration = reader

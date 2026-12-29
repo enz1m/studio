@@ -172,7 +172,7 @@ pub async fn choose_music(title: String, into: PathBuf) -> Result<Option<PathBuf
     tokio::task::spawn_blocking(move || {
         let end = from.extension().unwrap_or_default().to_string_lossy();
         let path = project::free_name(&into, "music", &end);
-        std::fs::copy(&from, &path)?;
+        crate::library::copy_file(&from, &path)?;
         if !sound::plays(&path) {
             std::fs::remove_file(&path)?;
             return Err("no sound in the file".into());
