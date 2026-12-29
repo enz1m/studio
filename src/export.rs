@@ -151,6 +151,10 @@ fn reserve(
     extension: &str,
     captions: bool,
 ) -> std::io::Result<(PathBuf, tempfile::TempPath)> {
+    let title = title
+        .rsplit_once('.')
+        .filter(|(name, typed)| !name.is_empty() && typed.eq_ignore_ascii_case(extension))
+        .map_or(title, |(name, _)| name);
     for number in 1.. {
         let title = if number == 1 {
             title.to_owned()
@@ -500,6 +504,8 @@ mod tests {
         assert_eq!(video.file_name().unwrap(), "Demo 2.mp4");
         let (other, _other_reservation) = reserve(from, "Demo", "webm", true)?;
         assert_ne!(other.with_extension("srt"), video.with_extension("srt"));
+        let (typed, _typed_reservation) = reserve(from, "Trip.MP4", "mp4", false)?;
+        assert_eq!(typed.file_name().unwrap(), "Trip.mp4");
 
         let staged = partial(&video)?;
         std::fs::write(staged.path(), b"new video")?;
