@@ -4,6 +4,7 @@ use crate::project::{Caption, Edit, MICROPHONE, Project, SOUND};
 use crate::sound::{self, RATE};
 use crate::still::{self, Span};
 use enzui_ai::{Audio, Client, Error, Options};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const HEARD: u32 = 16_000;
@@ -27,18 +28,24 @@ struct Word {
     end: f64,
 }
 
-/// Listens to the microphone of a recording. Everything stays on the computer.
+/// The sound that is listened to for speech.
+#[must_use]
+pub fn speech(folder: &Path) -> PathBuf {
+    let microphone = folder.join(MICROPHONE);
+    if microphone.is_file() {
+        microphone
+    } else {
+        folder.join(SOUND)
+    }
+}
+
+/// Listens to what is said in a recording. Everything stays on the computer.
 ///
 /// # Errors
 ///
 /// Says why there is nothing to read.
 pub async fn write(project: Project) -> Result<Vec<Caption>, Silence> {
-    let mic = project.folder.join(MICROPHONE);
-    let file = if mic.is_file() {
-        mic
-    } else {
-        project.folder.join(SOUND)
-    };
+    let file = speech(&project.folder);
     let (spoken, samples) = tokio::task::spawn_blocking(move || {
         let spoken = still::merge(sound::spoken(&file));
         let samples = sound::voice(&file, &spoken, RATE / HEARD);

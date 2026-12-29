@@ -6,7 +6,7 @@ use crate::letters::Words;
 use crate::places::{self, Places, Setting, Stand};
 use crate::pointer::{Look, PointerPath, Track};
 use crate::project::{
-    self, Background, ClickEffect, Motion, Point, Project, SIGNS, SourceKind, Text,
+    self, Background, ClickEffect, Clip, HOLDS, Motion, Point, Project, SIGNS, SourceKind, Text,
 };
 use crate::zoom::{self, CameraPath, Stage};
 use bytemuck::{Pod, Zeroable};
@@ -479,7 +479,7 @@ impl Plan {
         const PACE: f64 = 24.;
         let edit = &self.project.edit;
         let [from, to] = [text.start, text.end].map(|t| edit.video_time(t));
-        if t < from || t >= to || text.text.trim().is_empty() {
+        if t < from || t >= to || (text.text.trim().is_empty() && text.picture.is_none()) {
             return None;
         }
         let title = text.look == project::Look::Title;
@@ -520,7 +520,7 @@ impl Plan {
                 scale = 0.7 + 0.3 * (1. + 2.7 * x.powi(3) + 1.7 * x.powi(2));
                 opacity = (come * 2.5).min(1.);
             }
-            Motion::Type if !still => {
+            Motion::Type if !still && text.picture.is_none() => {
                 let pace = PACE.max(count as f64 / ((to - from) * 0.6));
                 let done = ((t - from) * pace) as usize;
                 written = (done < count).then_some(done);
@@ -543,6 +543,10 @@ impl Plan {
                 dark: title && self.bright(),
                 written,
                 word: None,
+                picture: text
+                    .picture
+                    .as_ref()
+                    .map(|file| self.project.folder.join(file)),
             },
             at,
             above: 0.5,
@@ -557,7 +561,10 @@ impl Plan {
         let edit = &self.project.edit;
         let style = &edit.style.captions;
         let at = edit.source_time(t);
-        if !style.visible {
+        // Nothing is heard under a title.
+        let title =
+            |clip: &Clip| !clip.still && clip.speed <= HOLDS && at >= clip.start && at < clip.end;
+        if !style.visible || edit.clips.iter().any(title) {
             return None;
         }
         let i = edit
@@ -590,6 +597,7 @@ impl Plan {
                 dark: false,
                 written: None,
                 word,
+                picture: None,
             },
             at: [size[0] / 2., y as f32 * short],
             above: if spot.top { 0. } else { 1. },

@@ -113,6 +113,13 @@ pub fn start(
             let Some(_) = report else {
                 return Ok(Export::Failed("export-failed"));
             };
+            if let Err(error) = Made::of(&to)
+                .and_then(|made| crate::project::write(&project.folder.join(Made::NAME), &made))
+            {
+                eprintln!("could not note where the video is: {error}");
+                // An older video must not pass for this one.
+                let _ = std::fs::remove_file(project.folder.join(Made::NAME));
+            }
             if with_captions
                 && let Err(error) =
                     publish_captions(&to.with_extension("srt"), &captions::file(&project.edit))
@@ -143,6 +150,38 @@ pub fn start(
         let _ = send.unbounded_send(state);
     });
     Task::stream(receive)
+}
+
+/// The file that was made from a recording last, kept beside it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Made {
+    file: PathBuf,
+    bytes: u64,
+    changed: std::time::Duration,
+}
+
+impl Made {
+    const NAME: &str = "exported.json";
+
+    fn of(file: &Path) -> std::io::Result<Self> {
+        let there = file.metadata()?;
+        let changed = there.modified()?.duration_since(std::time::UNIX_EPOCH);
+        Ok(Self {
+            file: file.to_owned(),
+            bytes: there.len(),
+            changed: changed.unwrap_or_default(),
+        })
+    }
+}
+
+/// The last file made from the recording in `folder`, if it is still there as
+/// it was written.
+#[must_use]
+pub fn made(folder: &Path) -> Option<PathBuf> {
+    let bytes = crate::project::read_index(&folder.join(Made::NAME)).ok()?;
+    let made: Made = serde_json::from_slice(&bytes).ok()?;
+    let now = Made::of(&made.file).ok()?;
+    (now.bytes == made.bytes && now.changed == made.changed).then_some(made.file)
 }
 
 fn reserve(
@@ -406,6 +445,9 @@ fn attempt(
         }
     };
     std::fs::File::open(&part)?.sync_all()?;
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
     temporary.persist_noclobber(to)?;
     Ok(Some(Report {
         size,
@@ -494,6 +536,19 @@ pub fn clean_parts(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_file_that_was_written_counts_as_exported() -> Result<(), Problem> {
+        let folder = tempfile::tempdir()?;
+        let video = folder.path().join("Demo.mp4");
+        std::fs::write(&video, "ours")?;
+        assert_eq!(made(folder.path()), None);
+        crate::project::write(&folder.path().join(Made::NAME), &Made::of(&video)?)?;
+        assert_eq!(made(folder.path()), Some(video.clone()));
+        std::fs::write(&video, "of somebody else")?;
+        assert_eq!(made(folder.path()), None);
+        Ok(())
+    }
 
     #[test]
     fn export_pair_does_not_replace_existing_files() -> std::io::Result<()> {

@@ -793,7 +793,7 @@ fn picture(editor: &Editor) -> View<'_> {
         let mut layer = stack![shown.map(Message::Pressed)]
             .width(width)
             .height(height);
-        if let Some((i, text)) = editor.text().filter(|_| editor.playing.is_none()) {
+        if let Some((i, text)) = editor.text().filter(|_| editor.editing().is_some()) {
             let wide = width.min(300.);
             let left = (width * text.place[0] - wide / 2.).clamp(0., width - wide);
             let top = (height * text.place[1] - 20.).clamp(0., (height - 44.).max(0.));
@@ -1379,14 +1379,18 @@ fn words<'a>(editor: &'a Editor, i: usize, text: &'a Text) -> View<'a> {
             },
             i
         ),
-        enz_slider(24.0..=160., text.size, move |size| drag(
-            "text-size",
-            Arc::new(move |edit: &mut Edit| {
-                if let Some(text) = edit.texts.get_mut(i) {
-                    text.size = size;
-                }
-            })
-        ))
+        enz_slider(
+            24.0..=if text.picture.is_some() { 600. } else { 160. },
+            text.size,
+            move |size| drag(
+                "text-size",
+                Arc::new(move |edit: &mut Edit| {
+                    if let Some(text) = edit.texts.get_mut(i) {
+                        text.size = size;
+                    }
+                })
+            )
+        )
         .on_release(Message::Settle)
         .label(&tr("text-size"))
         .show_value(true)

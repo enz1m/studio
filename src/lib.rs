@@ -29,6 +29,7 @@ pub mod render;
 pub mod scene;
 pub mod sound;
 pub mod still;
+pub mod takes;
 pub mod timeline;
 pub mod view;
 pub mod witness;

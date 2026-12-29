@@ -1,6 +1,7 @@
 //! The app's state and what each message does to it.
 
-use crate::agent::{Call, Jobs};
+use crate::agent::change::Improve;
+use crate::agent::{Bringing, Brought, Call, Jobs, Revision, Work};
 use crate::captions::{self, Silence};
 use crate::editor::{Editor, Examined, Side};
 use crate::export::{self, Format, Settings};
@@ -154,6 +155,7 @@ pub enum Message {
     Drag,
     Search(String),
     Recording(bool),
+    AskVoice,
     Choice(Choice),
     Lenses(Vec<Lens>),
     Record,
@@ -280,7 +282,14 @@ pub enum Message {
     Center(ConnectorEvent),
     Expire,
     Answer(CallRef, CenterOutcome),
-    Revised(CallRef, PathBuf, Result<Box<(Edit, Edit)>, CenterFailure>),
+    Revised(CallRef, PathBuf, Work, Result<Revision, CenterFailure>),
+    Listened(
+        CallRef,
+        PathBuf,
+        Box<Improve>,
+        Result<Option<Vec<Caption>>, String>,
+    ),
+    Brought(CallRef, PathBuf, Box<(Bringing, Brought)>),
     AgentExport(Export),
     Wake,
     Refused(String),
@@ -303,7 +312,7 @@ pub struct Studio {
     pub center: Option<CenterHost<Call>>,
     pub calls: Vec<CenterCall>,
     pub jobs: Jobs,
-    next: Option<Message>,
+    pub next: Option<Message>,
     /// The recording made last.
     pub last: Option<PathBuf>,
     pub themes: ThemeIntegration,
@@ -319,7 +328,7 @@ pub struct Studio {
     /// The menu of the card it was opened on.
     pub menu: (PathBuf, CardMenu),
     pub closed: CardMenu,
-    main: Option<window::Id>,
+    pub main: Option<window::Id>,
     pub warn_about_focus: bool,
     control: Option<window::Id>,
     scale: f32,
@@ -491,13 +500,9 @@ impl Studio {
 
     /// The editor, if this recording is open in it.
     pub fn opened(&mut self, folder: &Path) -> Option<&mut Editor> {
-        let same = |other: &Path| {
-            let whole = |path: &Path| path.canonicalize().ok();
-            other == folder || whole(other).is_some_and(|path| Some(path) == whole(folder))
-        };
         self.editor
             .as_mut()
-            .filter(|editor| same(&editor.project.folder))
+            .filter(|editor| same_folder(&editor.project.folder, folder))
     }
 
     fn show_main(&mut self) -> Task<Message> {
@@ -585,6 +590,15 @@ impl Studio {
         closed.chain(window::oldest().discard())
     }
 
+    /// What the person chose, without what an agent left out of this recording.
+    pub fn chosen(&self) -> Choice {
+        let mut choice = self.choice.clone();
+        if self.jobs.silent {
+            (choice.microphone, choice.camera) = (false, false);
+        }
+        choice
+    }
+
     // Brings the main window back after a recording.
     fn end_capture(&mut self) -> Task<Message> {
         crate::recovery::clear();
@@ -619,7 +633,7 @@ impl Studio {
             .map_or_else(|| tr("studio"), |editor| editor.project.edit.name.clone())
     }
 
-    fn list(&self) -> Task<Message> {
+    pub fn list(&self) -> Task<Message> {
         let folder = self.folder.clone();
         Task::perform(
             async move {
@@ -703,7 +717,8 @@ impl Studio {
                 }
                 _ => Subscription::none(),
             },
-            if matches!(self.capture, Some(Capture::Running(_))) {
+            // It also makes a still screen change, which is then sent.
+            if matches!(self.capture, Some(Capture::Preparing | Capture::Running(_))) {
                 Subscription::run_with(tr("record-indicator"), |title| {
                     crate::indicator::watch(title)
                 })
@@ -744,10 +759,10 @@ impl Studio {
         Subscription::batch([
             self.center_subscription(),
             self.agent.subscription(|_| Message::Wake, Message::Refused),
-            if self.calls.is_empty() {
+            if self.calls.is_empty() && !self.jobs.timed() {
                 Subscription::none()
             } else {
-                iced::time::every(Duration::from_secs(1)).map(|_| Message::Expire)
+                iced::time::every(self.jobs.pace()).map(|_| Message::Expire)
             },
         ])
     }
@@ -755,7 +770,7 @@ impl Studio {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Center(event) => return self.center_event(event),
-            Message::Expire => self.expire(),
+            Message::Expire => return self.expire(),
             Message::Answer(call, outcome) => {
                 self.answer(&call, outcome);
                 // Names, lengths and pictures may have changed.
@@ -763,9 +778,25 @@ impl Studio {
                     return self.list();
                 }
             }
-            Message::Revised(call, folder, edits) => self.revise(&call, &folder, edits),
+            Message::Revised(call, folder, work, edits) => {
+                return self.revise(&call, folder, work, edits);
+            }
+            Message::Listened(call, folder, improve, heard) => {
+                return self.listened(&call, folder, *improve, heard);
+            }
+            Message::Brought(call, folder, brought) => {
+                let (bring, brought) = *brought;
+                return self.brought(&call, folder, bring, brought);
+            }
             Message::AgentExport(state) => self.agent_exported(state),
-            Message::Heard(folder, heard) => return self.heard(folder, heard),
+            Message::Heard(folder, heard) => {
+                if let Some(editor) = self.opened(&folder)
+                    && !editor.caption(heard)
+                {
+                    self.notice = Some(tr("captions-kept"));
+                }
+                return Task::none();
+            }
             Message::OcrReady(ready) => {
                 self.ocr_ready = ready;
                 return Task::none();
@@ -905,11 +936,24 @@ impl Studio {
             }
             Message::Drag => return self.control.map_or_else(Task::none, window::drag),
             Message::Search(search) => self.search = search,
+            Message::AskVoice => {
+                let back = if self.editor.is_some() {
+                    self.update(Message::Back)
+                } else {
+                    Task::none()
+                };
+                let ask = self.update(Message::Recording(true));
+                self.choice.microphone = true;
+                return Task::batch([back, ask]);
+            }
             Message::Recording(open) => {
                 if open && !self.record_open {
                     self.choice.microphone = false;
                 }
                 self.record_open = open;
+                if !open && self.jobs.voice && !self.asking && self.capture.is_none() {
+                    self.unrecorded(None);
+                }
                 if !open && !self.asking && self.capture.is_none() {
                     self.stop_keys = None;
                 }
@@ -961,9 +1005,10 @@ impl Studio {
                 self.record_open = false;
                 self.forget();
                 self.asking = true;
+                self.jobs.dropped = false;
                 self.notice = None;
                 crate::recovery::watch(&self.folder);
-                let choice = self.choice.clone();
+                let choice = self.chosen();
                 return Task::perform(
                     async move {
                         // Ask while the library is still visible. A denied Flatpak
@@ -994,11 +1039,14 @@ impl Studio {
                 let source = match answer {
                     Ok(source) => source.and_then(|source| source.take()),
                     Err(reason) => {
+                        self.unrecorded(Some(reason));
                         self.notice = Some(tr(reason));
-                        None
+                        crate::recovery::clear();
+                        return Task::none();
                     }
                 };
                 let Some(source) = source else {
+                    self.unrecorded(None);
                     crate::recovery::clear();
                     return Task::none();
                 };
@@ -1008,6 +1056,11 @@ impl Studio {
                 let Some(source) = source.take() else {
                     return Task::none();
                 };
+                if std::mem::take(&mut self.jobs.dropped) {
+                    self.unrecorded(Some("cancelled"));
+                    crate::recovery::clear();
+                    return Task::future(source.close()).discard();
+                }
                 self.restore = source.restore.clone();
                 self.warn_about_focus = source.warn_about_focus();
                 let called_off = Arc::new(Notify::new());
@@ -1020,7 +1073,7 @@ impl Studio {
                     HIDDEN
                 };
                 self.status = Status::default();
-                let (choice, folder) = (self.choice.clone(), self.folder.clone());
+                let (choice, folder) = (self.chosen(), self.folder.clone());
                 let (name, scale) = (name("recording-name"), f64::from(self.scale));
                 let hide = self.hide(own);
                 let start = Task::perform(
@@ -1082,6 +1135,9 @@ impl Studio {
             }
             Message::Started(Ok(recorder)) => {
                 self.capture = Some(Capture::Running(recorder.clone()));
+                if std::mem::take(&mut self.jobs.dropped) {
+                    return self.update(Message::Discard);
+                }
                 return Task::perform(
                     async { tokio::time::sleep(Duration::from_secs(1)).await },
                     move |()| Message::StopFallback(recorder.clone()),
@@ -1102,7 +1158,10 @@ impl Studio {
                     called_off.notify_one();
                 }
             }
-            Message::CalledOff => return self.end_capture(),
+            Message::CalledOff => {
+                self.unrecorded(Some("called-off"));
+                return self.end_capture();
+            }
             Message::Shortcut(ShortcutEvent::Bound(keys) | ShortcutEvent::Changed(keys)) => {
                 let keys = keys.into_iter().find(|key| key.id == STOP);
                 self.stop_keys = keys.map(|key| key.trigger).filter(|keys| !keys.is_empty());
@@ -1122,10 +1181,12 @@ impl Studio {
             }
             Message::Shortcut(_) => {}
             Message::Interrupted(take) => {
+                self.unrecorded(Some("record-failed"));
                 self.interrupted = Some(take);
                 return Task::batch([self.end_capture(), self.list()]);
             }
             Message::Started(Err(notice)) => {
+                self.unrecorded(Some(notice));
                 self.notice = Some(tr(notice));
                 return Task::batch([self.end_capture(), self.list()]);
             }
@@ -1209,6 +1270,7 @@ impl Studio {
             Message::Discard => {
                 if let Some(Capture::Running(recorder)) = &self.capture {
                     let recorder = recorder.clone();
+                    self.unrecorded(Some("discarded"));
                     self.capture = Some(Capture::Saving);
                     return Task::perform(async move { recorder.discard().await }, |aside| {
                         Message::PutAside(aside.ok())
@@ -1301,6 +1363,7 @@ impl Studio {
                 self.asking = false;
                 let next = match folder {
                     Some(folder) => {
+                        self.recorded();
                         self.last = Some(folder.clone());
                         let filmed = self.choice.camera;
                         let unseen = |editor: &Editor| {
@@ -1318,13 +1381,15 @@ impl Studio {
                         open
                     }
                     None => {
-                        self.notice = Some(tr(if self.status.low_space {
+                        let notice = if self.status.low_space {
                             "record-low-space"
                         } else if self.status.graphics_lost {
                             "graphics-empty"
                         } else {
                             "record-failed"
-                        }));
+                        };
+                        self.unrecorded(Some(notice));
+                        self.notice = Some(tr(notice));
                         self.list()
                     }
                 };
@@ -2315,6 +2380,12 @@ impl Studio {
         )
         .map(Message::Exported)
     }
+}
+
+/// Whether two paths lead to one recording.
+pub fn same_folder(one: &Path, other: &Path) -> bool {
+    let whole = |path: &Path| path.canonicalize().ok();
+    one == other || whole(one).is_some_and(|path| Some(path) == whole(other))
 }
 
 fn contents(file: PathBuf) -> iced::advanced::clipboard::Content {

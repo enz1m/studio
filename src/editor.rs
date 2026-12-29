@@ -131,7 +131,7 @@ impl Editor {
         // A recording without a pointer track is still a video.
         let track = Track::of(&project);
         let fresh = project.recording.source != SourceKind::Video && !folder.join(EDIT).exists();
-        let undo: Vec<Edit> = project.before().into_iter().collect();
+        let undo = project.before();
         Ok(Self {
             plan: Arc::new(Plan::new(project.clone(), track.clone())),
             player: Player::open(project.clone()),
@@ -535,6 +535,7 @@ impl Editor {
             size: if badge { 40. } else { 56. },
             look: Look::Box,
             motion: Motion::Rise,
+            picture: None,
         };
         let i = edit.texts.partition_point(|other| other.start <= start);
         edit.texts.insert(i, text);
@@ -550,10 +551,14 @@ impl Editor {
         self.project.edit.hold(i)
     }
 
-    pub fn caption(&mut self, heard: Result<Vec<Caption>, Silence>) {
+    /// Takes the captions that were written, unless there are some by now.
+    pub fn caption(&mut self, heard: Result<Vec<Caption>, Silence>) -> bool {
         match heard {
             Ok(captions) => {
                 self.listening = None;
+                if !self.project.edit.captions.is_empty() {
+                    return false;
+                }
                 self.change(None, |edit| {
                     edit.captions = captions;
                     edit.style.captions.visible = true;
@@ -561,6 +566,7 @@ impl Editor {
             }
             Err(silence) => self.listening = Some(Err(silence)),
         }
+        true
     }
 
     /// Changes the edit. Changes under the same `drag` count as one step back.
@@ -586,20 +592,12 @@ impl Editor {
         }
         self.redo.clear();
         self.dragging = drag;
-        self.keep(0);
+        // Once the person goes on, only the person takes the steps back.
+        self.agents = 0;
         self.show();
         if matches!(drag, None | Some("words" | "name" | "caption")) {
-            self.saver.save(&self.project);
+            self.store();
         }
-    }
-
-    // Remembers how many of the last steps agents made. Once the person goes
-    // on from there, only the person takes them back.
-    fn keep(&mut self, agents: usize) {
-        if self.agents > 0 && agents == 0 {
-            let _ = std::fs::remove_file(self.project.folder.join(project::BEFORE));
-        }
-        self.agents = agents;
     }
 
     /// Takes a whole edit from an agent as one step.
@@ -610,18 +608,13 @@ impl Editor {
         if edit == before {
             return;
         }
-        if steps == 0
-            && let Err(error) = project::write(&self.project.folder.join(project::BEFORE), &before)
-        {
-            eprintln!("could not keep the edit from before: {error}");
-        }
         self.undo.push(before);
         self.redo.clear();
         self.project.edit = edit;
         self.selected = None;
         self.agents = steps + 1;
         self.show();
-        self.saver.save(&self.project);
+        self.store();
     }
 
     /// Takes the last step back if an agent made it.
@@ -630,17 +623,29 @@ impl Editor {
         if steps == 0 || self.dragging.is_some() {
             return false;
         }
-        self.agents = 0;
-        self.step_back(false);
-        self.agents = steps;
-        self.keep(steps - 1);
+        self.back(false, steps - 1);
         true
+    }
+
+    fn store(&self) {
+        let steps = &self.undo[self.undo.len().saturating_sub(self.agents)..];
+        self.saver.save(&self.project, steps);
+    }
+
+    /// Tells whether the edit as it is now was written.
+    pub fn written(&self) -> Written {
+        let status = self.saver.status.clone();
+        let revision = status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .revision;
+        Written(status, revision)
     }
 
     /// Ends a drag.
     pub fn settle(&mut self) {
         if self.dragging.take().is_some() {
-            self.saver.save(&self.project);
+            self.store();
         }
         self.scrubbing = false;
         self.coarse = false;
@@ -648,19 +653,23 @@ impl Editor {
     }
 
     pub fn step_back(&mut self, forward: bool) {
+        self.back(forward, 0);
+    }
+
+    fn back(&mut self, forward: bool, agents: usize) {
         self.settle();
-        self.keep(0);
         let (from, to) = if forward {
             (&mut self.redo, &mut self.undo)
         } else {
             (&mut self.undo, &mut self.redo)
         };
         if let Some(edit) = from.pop() {
+            self.agents = agents;
             let before = std::mem::replace(&mut self.project.edit, edit);
             self.selected = after_step(&before, &self.project.edit, self.selected);
             to.push(before);
             self.show();
-            self.saver.save(&self.project);
+            self.store();
         }
     }
 
@@ -778,7 +787,7 @@ impl Editor {
             self.at = self.project.edit.video_time(source);
             self.selected = None;
             self.keep_seen(0.);
-            self.saver.save(&self.project);
+            self.store();
         }
         self.fresh = false;
         self.show();
@@ -937,7 +946,7 @@ impl Editor {
 
     pub fn editing(&self) -> Option<usize> {
         self.text()
-            .filter(|_| self.playing.is_none())
+            .filter(|(_, text)| self.playing.is_none() && text.picture.is_none())
             .map(|(i, _)| i)
     }
 
@@ -1151,7 +1160,7 @@ impl Editor {
     }
 
     pub fn pauses(&self) -> Vec<[f64; 2]> {
-        crate::captions::pauses(&self.project.edit, &self.waves[0])
+        crate::captions::pauses(&self.project.edit, &self.waves[usize::from(!self.heard[0])])
     }
 
     pub fn cut_pauses(&mut self) {
@@ -1665,19 +1674,37 @@ impl Examined {
 #[derive(Default)]
 struct SaveStatus {
     revision: u64,
+    saved: u64,
     pending: bool,
     error: Option<String>,
 }
 
+/// A change on its way to the file.
+pub struct Written(Arc<std::sync::Mutex<SaveStatus>>, u64);
+
+impl Written {
+    /// Whether it is in the file, or why it is not there yet.
+    pub fn outcome(&self) -> Option<Result<(), String>> {
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.saved >= self.1 {
+            return Some(Ok(()));
+        }
+        state.error.clone().map(Err)
+    }
+}
+
 struct Saver {
-    send: Option<mpsc::Sender<(u64, Project)>>,
+    send: Option<mpsc::Sender<(u64, Project, Vec<Edit>)>>,
     thread: Option<JoinHandle<()>>,
     status: Arc<std::sync::Mutex<SaveStatus>>,
 }
 
 impl Saver {
     fn new() -> Self {
-        let (send, receive) = mpsc::channel::<(u64, Project)>();
+        let (send, receive) = mpsc::channel::<(u64, Project, Vec<Edit>)>();
         let status = Arc::new(std::sync::Mutex::new(SaveStatus::default()));
         let reported = status.clone();
         let thread = std::thread::spawn(move || {
@@ -1688,12 +1715,15 @@ impl Saver {
                 while let Ok(next) = receive.try_recv() {
                     newest = next;
                 }
-                let (revision, project) = &newest;
-                let result = project.save();
+                let (revision, project, steps) = &newest;
+                let result = project.save(steps);
                 {
                     let mut state = reported
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if result.is_ok() {
+                        state.saved = *revision;
+                    }
                     if *revision == state.revision {
                         state.pending = result.is_err();
                         state.error = result.as_ref().err().map(ToString::to_string);
@@ -1725,7 +1755,7 @@ impl Saver {
         }
     }
 
-    fn save(&self, project: &Project) {
+    fn save(&self, project: &Project, steps: &[Edit]) {
         if let Some(send) = &self.send {
             let mut state = self
                 .status
@@ -1733,7 +1763,8 @@ impl Saver {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.revision += 1;
             state.pending = true;
-            let _ = send.send((state.revision, project.clone()));
+            state.error = None;
+            let _ = send.send((state.revision, project.clone(), steps.to_vec()));
         }
     }
 }

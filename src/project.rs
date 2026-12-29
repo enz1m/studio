@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 pub const EXTENSION: &str = "studio";
 pub const RECORDING: &str = "recording.json";
 pub const EDIT: &str = "edit.json";
-/// The edit before agents changed it, until the person changes it.
+/// Where older versions kept the edit before an agent's change.
 pub const BEFORE: &str = "before.json";
 pub const POINTER: &str = "pointer.jsonl";
 pub const SCREEN: &str = "screen.mkv";
@@ -270,9 +270,17 @@ pub struct Text {
     pub look: Look,
     #[serde(default)]
     pub motion: Motion,
+    /// A picture in the recording's folder that is shown instead of the words,
+    /// as high as `size` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 impl Text {
+    fn largest(&self) -> f32 {
+        if self.picture.is_some() { 1000. } else { 300. }
+    }
+
     /// A title, for [`Edit::open_with`] and [`Edit::close_with`].
     #[must_use]
     pub fn title(words: String) -> Self {
@@ -284,6 +292,7 @@ impl Text {
             size: 96.,
             look: Look::Title,
             motion: Motion::Rise,
+            picture: None,
         }
     }
 }
@@ -588,6 +597,23 @@ pub const BACKGROUNDS: [Background; 13] = [
     gradient([20, 20, 24], [32, 32, 38], [46, 46, 54], 60.),
 ];
 
+/// What assistants call them, in the same order.
+pub const BACKGROUND_NAMES: [&str; 13] = [
+    "purple waves",
+    "blue waves",
+    "red waves",
+    "green waves",
+    "pastel waves",
+    "purple",
+    "blue",
+    "orange",
+    "green",
+    "dusk",
+    "pastel",
+    "light gray",
+    "black",
+];
+
 /// Every choice made in the editor.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Edit {
@@ -638,6 +664,10 @@ fn full() -> f32 {
 }
 
 impl Edit {
+    fn pictures(&self) -> impl Iterator<Item = &str> {
+        self.texts.iter().filter_map(|text| text.picture.as_deref())
+    }
+
     pub fn private(&self) -> bool {
         self.signs.iter().any(|sign| sign.kind == Point::Blur)
     }
@@ -895,7 +925,12 @@ impl Edit {
         }
         for (i, text) in self.texts.iter_mut().enumerate() {
             within("text", i, &mut text.start, &mut text.end)?;
-            number("the size of a text", text.size.into(), 16., 300.)?;
+            number(
+                "the size of a text",
+                text.size.into(),
+                16.,
+                text.largest().into(),
+            )?;
             for part in text.place {
                 number("the place of a text", part.into(), 0., 1.)?;
             }
@@ -952,6 +987,9 @@ impl Edit {
                 return Err("the background picture is not in the recording".into());
             }
         }
+        if !self.pictures().all(kept) {
+            return Err("the picture is not in the recording".into());
+        }
         Ok(())
     }
 
@@ -983,6 +1021,88 @@ impl Edit {
             left -= length;
         }
         self.clips.last().map_or(0., |clip| clip.end)
+    }
+
+    /// Like [`Edit::source_time`] for the end of a stretch: where the video
+    /// goes on after a cut, it ends before that cut.
+    #[must_use]
+    pub fn source_end(&self, at: f64) -> f64 {
+        let mut left = at.max(0.);
+        for clip in &self.clips {
+            let length = clip.length();
+            if left <= length + 0.001 {
+                return clip.source(left.min(length)).min(clip.end);
+            }
+            left -= length;
+        }
+        self.clips.last().map_or(0., |clip| clip.end)
+    }
+
+    /// Whether the finished video shows this moment of the recording.
+    #[must_use]
+    pub fn shows(&self, at: f64) -> bool {
+        self.clips
+            .iter()
+            .any(|clip| (clip.start..clip.end).contains(&at))
+    }
+
+    /// Puts a stretch of the recording back that was left out.
+    pub fn restore(&mut self, from: f64, to: f64) {
+        self.between_titles(|edit| {
+            let mut clips = Vec::new();
+            let mut at = from;
+            let whole = |start, end| Clip {
+                start,
+                end,
+                speed: 1.,
+                still: false,
+                camera: None,
+                audio: PartAudio::default(),
+            };
+            for clip in &edit.clips {
+                let gap = clip.start.min(to);
+                if gap - at > 0.01 {
+                    clips.push(whole(at, gap));
+                }
+                at = at.max(clip.end);
+                clips.push(*clip);
+            }
+            if to - at > 0.01 {
+                clips.push(whole(at, to));
+            }
+            edit.clips = clips;
+        });
+    }
+
+    /// Changes a stretch of the recording as a part of its own.
+    pub fn part(&mut self, from: f64, to: f64, change: impl Fn(&mut Clip)) {
+        let mut clips = Vec::new();
+        for clip in &self.clips {
+            let (start, end) = (clip.start.max(from), clip.end.min(to));
+            let title = !clip.still && clip.speed <= HOLDS;
+            if title || end - start < 0.02 {
+                clips.push(*clip);
+                continue;
+            }
+            for (start, end, inside) in [
+                (clip.start, start, false),
+                (start, end, true),
+                (end, clip.end, false),
+            ] {
+                if end - start > 0.001 {
+                    let mut piece = Clip {
+                        start,
+                        end,
+                        ..*clip
+                    };
+                    if inside {
+                        change(&mut piece);
+                    }
+                    clips.push(piece);
+                }
+            }
+        }
+        self.clips = clips;
     }
 
     fn anchor_voice(&mut self) {
@@ -1096,16 +1216,50 @@ impl Project {
         })
     }
 
+    /// Saves the edit and, in the same file, the edits before each change by an
+    /// agent, oldest first.
+    ///
     /// # Errors
     ///
-    /// Fails when the folder cannot be written; the previous edit is then intact.
-    pub fn save(&self) -> io::Result<()> {
+    /// Fails when the folder cannot be written; what was saved is then intact.
+    pub fn save(&self, steps: &[Edit]) -> io::Result<()> {
         let _lock = self.lock_pictures()?;
+        self.write_edit(steps)
+    }
+
+    /// Saves the first edit unless there is one already, and tells which it was.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::save`].
+    pub fn save_first(&self) -> io::Result<bool> {
+        let _lock = self.lock_pictures()?;
+        let first = !self.folder.join(EDIT).exists();
+        if first {
+            self.write_edit(&[])?;
+        }
+        Ok(first)
+    }
+
+    fn write_edit(&self, steps: &[Edit]) -> io::Result<()> {
+        #[derive(Serialize)]
+        struct Saved<'a> {
+            #[serde(flatten)]
+            edit: &'a Edit,
+            history: &'a [Edit],
+        }
+        const MOST: usize = 30;
         self.edit.check_open(&self.folder, &self.recording)?;
-        write(&self.folder.join(EDIT), &self.edit)?;
         if self.edit.private() {
             crate::library::clear_pictures(&self.folder)?;
         }
+        let saved = Saved {
+            edit: &self.edit,
+            history: &steps[steps.len().saturating_sub(MOST)..],
+        };
+        write(&self.folder.join(EDIT), &saved)?;
+        // Not read any more now that the edit has a history.
+        let _ = fs::remove_file(self.folder.join(BEFORE));
         Ok(())
     }
 
@@ -1123,13 +1277,23 @@ impl Project {
             }
     }
 
-    /// The edit before agents changed it, if they did.
+    /// The edits before each change by an agent, oldest first.
     #[must_use]
-    pub fn before(&self) -> Option<Edit> {
-        let mut edit: Edit = read(&self.folder.join(BEFORE)).ok()?;
-        edit.check_open(&self.folder, &self.recording).ok()?;
-        edit.anchor_voice();
-        Some(edit)
+    pub fn before(&self) -> Vec<Edit> {
+        #[derive(Deserialize)]
+        struct Past {
+            history: Option<Vec<Edit>>,
+        }
+        let mut steps = match read(&self.folder.join(EDIT)) {
+            Ok(Past {
+                history: Some(steps),
+            }) => steps,
+            Ok(_) => read(&self.folder.join(BEFORE)).into_iter().collect(),
+            Err(_) => Vec::new(),
+        };
+        steps.iter_mut().for_each(Edit::anchor_voice);
+        steps.retain(|edit| edit.check_open(&self.folder, &self.recording).is_ok());
+        steps
     }
 
     #[must_use]
@@ -1262,7 +1426,12 @@ impl Edit {
             number(what, value.into(), low, high)?;
         }
         for text in &self.texts {
-            number("the size of a text", text.size.into(), 16., 300.)?;
+            number(
+                "the size of a text",
+                text.size.into(),
+                16.,
+                text.largest().into(),
+            )?;
         }
         for zoom in &self.zooms {
             number("the scale of a zoom", zoom.scale, 1., 4.)?;
@@ -1301,6 +1470,10 @@ impl Edit {
             local_file(folder, file)?;
         }
         if let Background::Picture { file, .. } = &self.style.background {
+            local_file(folder, file)?;
+            check_image(&folder.join(file))?;
+        }
+        for file in self.pictures() {
             local_file(folder, file)?;
             check_image(&folder.join(file))?;
         }
@@ -1398,6 +1571,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_save_that_stops_anywhere_leaves_the_edit_with_its_way_back() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let folder = create(root.path(), "Take")?;
+        fs::write(folder.join(SCREEN), [])?;
+        let recording = Recording {
+            version: VERSION,
+            created: 0,
+            source: SourceKind::Screen,
+            width: 1280,
+            height: 720,
+            scale: 1.,
+            duration: 10.,
+            media: None,
+        };
+        write(&folder.join(RECORDING), &recording)?;
+        let edits = ["first", "second", "third"].map(|name| Edit::new(name.into(), &recording));
+        let save = |edit: usize, steps: usize| -> io::Result<()> {
+            let project = Project {
+                folder: folder.clone(),
+                recording: recording.clone(),
+                edit: edits[edit].clone(),
+            };
+            project.save(&edits[..steps])
+        };
+        let is = |edit: usize, steps: usize| -> io::Result<()> {
+            let project = Project::open(&folder)?;
+            assert_eq!(project.edit, edits[edit]);
+            assert_eq!(project.before(), edits[..steps]);
+            Ok(())
+        };
+        // As an older version leaves it, with a new edit that is not in place yet.
+        write(&folder.join(EDIT), &edits[1])?;
+        write(&folder.join(BEFORE), &edits[0])?;
+        fs::write(folder.join(".tmp"), "{")?;
+        is(1, 1)?;
+        // Every save may stop before the older file is gone.
+        for (edit, steps) in [(2, 2), (1, 1), (0, 0), (2, 0)] {
+            save(edit, steps)?;
+            write(&folder.join(BEFORE), &edits[0])?;
+            is(edit, steps)?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rejects_unbounded_pointer_smoothing_on_open() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         let folder = create(root.path(), "Take")?;
@@ -1442,7 +1660,7 @@ mod tests {
             fs::write(folder.join(SCREEN), b"screen")?;
             let mut project = Project::open(&folder)?;
             project.edit.clips[0].speed = speed;
-            project.save()?;
+            project.save(&[])?;
             let opened = Project::open(&folder)?;
             assert_eq!(opened.edit.length(), duration / speed);
             assert_eq!(

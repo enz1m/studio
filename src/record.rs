@@ -755,8 +755,8 @@ pub async fn start(
     Err(last)
 }
 
-const PICTURES: &str = "matroskamux writing-app=Studio min-cluster-duration=0";
-const SOUNDS: &str = "matroskamux writing-app=Studio";
+pub(crate) const PICTURES: &str = "matroskamux writing-app=Studio min-cluster-duration=0";
+pub(crate) const SOUNDS: &str = "matroskamux writing-app=Studio";
 
 const ENCODERS: [&str; 4] = [
     "vapostproc ! video/x-raw(memory:VAMemory),format=NV12,colorimetry=bt709 ! \
@@ -1442,6 +1442,10 @@ impl Recorder {
             _ if pause => times.pauses.push([now, u64::MAX]),
             _ => {}
         }
+    }
+
+    pub fn knows_clicks(&self) -> bool {
+        self.clicks.is_some()
     }
 
     /// Remember only explicit tray activations. Opening Control Center

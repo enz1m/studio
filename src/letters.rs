@@ -4,7 +4,10 @@ use crate::project::Look;
 use cosmic_text::{
     Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, fontdb,
 };
-use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Transform};
+use resvg::tiny_skia::{
+    ColorU8, FillRule, Paint, PathBuilder, Pixmap, PremultipliedColorU8, Transform,
+};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What a picture of words depends on. Lengths are pixels of the video.
@@ -21,6 +24,8 @@ pub struct Words {
     pub written: Option<usize>,
     /// The word that is being said; those after it are fainter.
     pub word: Option<usize>,
+    /// Shown instead of the words, as high as `size`.
+    pub picture: Option<PathBuf>,
 }
 
 /// Lays out and draws letters.
@@ -44,6 +49,9 @@ impl Default for Letters {
 impl Letters {
     /// Draws words with see-through surroundings.
     pub fn draw(&mut self, words: &Words) -> Option<Pixmap> {
+        if let Some(file) = &words.picture {
+            return picture(file, [words.width, words.size]);
+        }
         let size = words.size as f32;
         let bold = words.look == Look::Title;
         let attrs = Attrs::new()
@@ -130,6 +138,27 @@ impl Letters {
             }
         }
     }
+}
+
+fn picture(file: &Path, [width, height]: [u32; 2]) -> Option<Pixmap> {
+    let picture = image::ImageReader::open(file)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?
+        .resize(
+            width.max(1),
+            height.max(1),
+            image::imageops::FilterType::Lanczos3,
+        )
+        .into_rgba8();
+    let mut map = Pixmap::new(picture.width(), picture.height())?;
+    for (to, from) in map.pixels_mut().iter_mut().zip(picture.pixels()) {
+        let [r, g, b, a] = from.0;
+        *to = ColorU8::from_rgba(r, g, b, a).premultiply();
+    }
+    Some(map)
 }
 
 fn line_starts(text: &str) -> Vec<usize> {

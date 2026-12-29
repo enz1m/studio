@@ -765,6 +765,42 @@ pub(crate) fn interrupted_voice(folder: &Path) -> Option<(u64, f64)> {
         > 44)
         .then_some(track)
 }
+/// Copies a voice-over made elsewhere into a recording's folder.
+///
+/// # Errors
+///
+/// Fails when the file holds no sound or cannot be written.
+pub fn copy_voice(from: &Path, into: &Path) -> Result<PathBuf, Problem> {
+    gst::init()?;
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos() as u64;
+    let path = into.join(format!("voice-{id}.wav"));
+    let pipeline = gst::parse::launch(
+        "filesrc name=from ! decodebin ! audioconvert ! audioresample ! \
+         audio/x-raw,format=S16LE,channels=1,rate=48000 ! wavenc ! filesink name=to",
+    )?
+    .downcast::<gst::Pipeline>()
+    .map_err(|_| "not a pipeline")?;
+    for (name, file) in [("from", from), ("to", &path)] {
+        pipeline
+            .by_name(name)
+            .ok_or("no file")?
+            .set_property("location", file);
+    }
+    pipeline.set_state(gst::State::Playing)?;
+    let end = pipeline.bus().ok_or("no message bus")?.timed_pop_filtered(
+        gst::ClockTime::from_seconds(120),
+        &[gst::MessageType::Eos, gst::MessageType::Error],
+    );
+    pipeline.set_state(gst::State::Null)?;
+    if end.is_none_or(|message| message.type_() != gst::MessageType::Eos) || !plays(&path) {
+        let _ = std::fs::remove_file(&path);
+        return Err("no sound in the file".into());
+    }
+    Ok(path)
+}
+
 impl Narration {
     pub fn start(folder: &Path, at: f64) -> Result<Self, Problem> {
         gst::init()?;

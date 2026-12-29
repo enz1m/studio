@@ -59,8 +59,7 @@ impl BackgroundApp for Background {
     }
 
     fn wake(&mut self) -> Task<Message> {
-        self.0.expire();
-        Task::none()
+        self.0.expire()
     }
 
     fn refused(&mut self, error: TaskHostError) -> Task<Message> {

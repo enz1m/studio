@@ -169,17 +169,41 @@ pub async fn choose_music(title: String, into: PathBuf) -> Result<Option<PathBuf
     let Some(from) = ask(title, filter).await? else {
         return Ok(None);
     };
-    tokio::task::spawn_blocking(move || {
-        let end = from.extension().unwrap_or_default().to_string_lossy();
-        let path = project::free_name(&into, "music", &end);
-        crate::library::copy_file(&from, &path)?;
-        if !sound::plays(&path) {
-            std::fs::remove_file(&path)?;
-            return Err("no sound in the file".into());
-        }
-        Ok(Some(path))
-    })
-    .await?
+    tokio::task::spawn_blocking(move || copy_music(&from, &into).map(Some)).await?
+}
+
+/// Copies music into a recording's folder.
+///
+/// # Errors
+///
+/// Fails when the file cannot be copied or holds no sound.
+pub fn copy_music(from: &Path, into: &Path) -> Result<PathBuf, Problem> {
+    let end = from.extension().unwrap_or_default().to_string_lossy();
+    let path = project::free_name(into, "music", &end);
+    crate::library::copy_file(from, &path)?;
+    if !sound::plays(&path) {
+        std::fs::remove_file(&path)?;
+        return Err("no sound in the file".into());
+    }
+    Ok(path)
+}
+
+/// Copies a picture that lies over the video, with what is see-through in it.
+///
+/// # Errors
+///
+/// Fails when the file is no picture or cannot be written.
+pub fn copy_picture(from: &Path, into: &Path) -> Result<PathBuf, Problem> {
+    const MOST: u32 = 2160;
+    let mut picture = image::ImageReader::open(from)?
+        .with_guessed_format()?
+        .decode()?;
+    if picture.width().max(picture.height()) > MOST {
+        picture = picture.resize(MOST, MOST, image::imageops::FilterType::Lanczos3);
+    }
+    let path = project::free_name(into, "picture", "png");
+    picture.save(&path)?;
+    Ok(path)
 }
 
 pub(crate) async fn ask(title: String, filter: FileFilter) -> Result<Option<PathBuf>, Problem> {
@@ -199,7 +223,7 @@ pub(crate) async fn ask(title: String, filter: FileFilter) -> Result<Option<Path
     Ok(Some(gstreamer::glib::filename_from_uri(chosen.as_str())?.0))
 }
 
-fn name_of(path: &Path) -> String {
+pub(crate) fn name_of(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
