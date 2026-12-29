@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.3 — 2026-12-29
+
+- Check the export size and compare formats before saving.
+
 ## 0.1.2 — 2026-12-28
 
 - The Undo message now goes away after you remove a look.
