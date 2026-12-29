@@ -140,10 +140,27 @@ impl Stage {
             let (from, length) = (outer[axis], outer[axis + 2]);
             let inset = (self.canvas[axis] / 2. - self.pad) / scale;
             let (low, high) = (from + inset, from + length - inset);
-            if low < high {
-                middle[axis].clamp(low, high)
+            if low >= high {
+                return from + length / 2.;
+            }
+            let middle = middle[axis].clamp(low, high);
+            // A sliver of the background looks like a fault, so end at the edge.
+            let half = self.canvas[axis] / 2. / scale;
+            let (first, last) = (from + half, from + length - half);
+            let sliver = self.pad / 4. / scale;
+            if first > last {
+                // Room on both sides, about the same on each if there is little.
+                if (first - middle).min(middle - last) < sliver {
+                    from + length / 2.
+                } else {
+                    middle
+                }
+            } else if (first - sliver..first).contains(&middle) {
+                first
+            } else if (last..last + sliver).contains(&middle) {
+                last
             } else {
-                from + length / 2.
+                middle
             }
         })
     }
