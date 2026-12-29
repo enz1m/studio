@@ -1189,12 +1189,27 @@ fn look<'a>(studio: &'a Studio, editor: &'a Editor) -> View<'a> {
     }
     page = page.push(heading("looks"));
     for (path, kept) in &studio.looks {
+        if let Some((Some(named), name)) = &studio.naming
+            && named == path
+        {
+            page = page.push(name_row(name));
+            continue;
+        }
         page = page.push(
             row![
                 enz_button(kept.name.clone(), Message::UseLook(path.clone()))
                     .kind(ButtonKind::Secondary)
                     .fill_width(true)
                     .into_element(),
+                enz_button(
+                    tr("look-rename-label"),
+                    Message::NameLook(Some(path.clone()))
+                )
+                .kind(ButtonKind::Quiet)
+                .icon("pencil")
+                .icon_position(ButtonIconPosition::Only)
+                .aria_label(tr("look-rename-label"))
+                .into_element(),
                 enz_button(tr("look-remove"), Message::RemoveLook(path.clone()))
                     .kind(ButtonKind::Quiet)
                     .icon("trash-2")
@@ -1205,13 +1220,38 @@ fn look<'a>(studio: &'a Studio, editor: &'a Editor) -> View<'a> {
             .spacing(6),
         );
     }
+    if let Some((None, name)) = &studio.naming {
+        return page.push(name_row(name)).into();
+    }
     page.push(
-        enz_button(tr("look-keep"), Message::KeepLook)
+        enz_button(tr("look-keep"), Message::NameLook(None))
             .kind(ButtonKind::Quiet)
             .icon("plus")
             .fill_width(true)
             .into_element(),
     )
+    .into()
+}
+
+fn name_row(name: &str) -> View<'_> {
+    column![
+        enz_text_field("", tr("look-name-label"), name, Message::LookName)
+            .on_submit(Message::KeepLook)
+            .into_element(),
+        row![
+            enz_button(tr("look-cancel-label"), Message::CancelLook)
+                .kind(ButtonKind::Secondary)
+                .fill_width(true)
+                .into_element(),
+            enz_button(tr("look-save-label"), Message::KeepLook)
+                .enabled(!name.trim().is_empty())
+                .kind(ButtonKind::Accent)
+                .fill_width(true)
+                .into_element(),
+        ]
+        .spacing(6),
+    ]
+    .spacing(6)
     .into()
 }
 

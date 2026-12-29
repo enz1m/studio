@@ -249,6 +249,9 @@ pub enum Message {
     ChooseMusic,
     Unfit(&'static str),
     MusicChosen(PathBuf, Option<PathBuf>),
+    NameLook(Option<PathBuf>),
+    LookName(String),
+    CancelLook,
     KeepLook,
     UseLook(PathBuf),
     RemoveLook(PathBuf),
@@ -335,6 +338,7 @@ pub struct Studio {
     pub stop_keys: Option<String>,
     /// What the camera sees while recording.
     pub mirror: Option<Handle>,
+    pub naming: Option<(Option<PathBuf>, String)>,
     pub looks: Vec<(PathBuf, Kept)>,
     /// A look that was removed and can still be brought back.
     lost: Option<(ToastId, PathBuf)>,
@@ -418,6 +422,7 @@ impl Studio {
             stop_keys: None,
             status: Status::default(),
             mirror: None,
+            naming: None,
             looks: looks::list(&looks::folder()),
             lost: None,
             look_toast: ToastHost::new(),
@@ -1459,6 +1464,7 @@ impl Studio {
                 Ok(editor) => {
                     let examine = editor.examine();
                     self.settings.original = true;
+                    self.naming = None;
                     self.editor = Some(editor);
                     self.notice = None;
                     if !matches!(self.export, Some(Export::Running(_))) {
@@ -1477,6 +1483,7 @@ impl Studio {
                 return self.list();
             }
             Message::Tab(tab) => {
+                self.naming = None;
                 let tab = self
                     .editor
                     .as_ref()
@@ -1605,6 +1612,9 @@ impl Studio {
             }
             Message::Key(Key::Character(k), m) if m.command() && k.as_str() == "r" => {
                 return self.update(Message::Retake);
+            }
+            Message::Key(Key::Named(Named::Escape), _) if self.naming.is_some() => {
+                self.naming = None
             }
             Message::Key(key, modifiers) => return self.key(&key, modifiers),
             message => return self.edit(message),
@@ -2119,15 +2129,54 @@ impl Studio {
                     });
                 }
             }
-            Message::KeepLook => {
-                let folder = looks::folder();
-                let named = |n: usize| tr_with("look-name", &[("number", &n.to_string())]);
-                let free = |name: &String| self.looks.iter().all(|(_, look)| look.name != *name);
-                let name = (1..).map(named).find(free).unwrap_or_default();
-                if let Err(error) = looks::keep(&folder, &name, &editor.project) {
-                    eprintln!("the look was not kept: {error}");
+            Message::NameLook(path) => {
+                let name = if let Some(target) = &path {
+                    let Some((_, kept)) = self.looks.iter().find(|(p, _)| p == target) else {
+                        return Task::none();
+                    };
+                    kept.name.clone()
+                } else {
+                    (1..)
+                        .map(|n: usize| tr_with("look-name", &[("number", &n.to_string())]))
+                        .find(|name| self.looks.iter().all(|(_, look)| look.name != *name))
+                        .unwrap_or_default()
+                };
+                self.naming = Some((path, name));
+                return Task::none();
+            }
+            Message::LookName(name) => {
+                if let Some((_, draft)) = &mut self.naming {
+                    *draft = name;
                 }
-                self.looks = looks::list(&folder);
+                return Task::none();
+            }
+            Message::CancelLook => self.naming = None,
+            Message::KeepLook => {
+                let Some((path, draft)) = &self.naming else {
+                    return Task::none();
+                };
+                let name = draft.trim();
+                if name.is_empty() {
+                    return Task::none();
+                }
+                let folder = looks::folder();
+                let result = if let Some(target) = path {
+                    let Some((_, kept)) = self.looks.iter().find(|(p, _)| p == target) else {
+                        return Task::none();
+                    };
+                    let mut renamed = kept.clone();
+                    renamed.name = name.to_owned();
+                    crate::project::write(target, &renamed).map_err(Into::into)
+                } else {
+                    looks::keep(&folder, name, &editor.project)
+                };
+                if let Err(error) = result {
+                    eprintln!("the look was not kept: {error}");
+                    self.notice = Some(tr("look-failed"));
+                } else {
+                    self.naming = None;
+                    self.looks = looks::list(&folder);
+                }
             }
             Message::UseLook(path) => {
                 let kept = self.looks.iter().find(|(other, _)| *other == path);
