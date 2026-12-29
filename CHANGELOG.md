@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.4 — 2026-12-29
+
+- Recordings and videos stay sharp on computers without a hardware video encoder. Studio has a new icon.
+
 ## 0.1.3 — 2026-12-29
 
 - Check the export size and compare formats before saving.
