@@ -278,9 +278,9 @@ pub fn scan(
         if let Some(old) = &previous {
             for m in &mut active {
                 if let Some(delta) = motion(old, &frame, m.region) {
-                    for i in 0..2 {
-                        m.region.from[i] = (m.region.from[i] + delta[i]).clamp(0., 1.);
-                        m.region.to[i] = (m.region.to[i] + delta[i]).clamp(0., 1.);
+                    for (i, offset) in delta.into_iter().enumerate() {
+                        m.region.from[i] = (m.region.from[i] + offset).clamp(0., 1.);
+                        m.region.to[i] = (m.region.to[i] + offset).clamp(0., 1.);
                     }
                 } else {
                     m.lost = true
