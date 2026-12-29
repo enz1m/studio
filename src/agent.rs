@@ -1030,6 +1030,7 @@ mod tests {
         let edit = Edit::new("x".into(), &recording);
         let path = folder.path().join("x.studio");
         std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join(project::SCREEN), []).unwrap();
         project::write(&path.join(project::RECORDING), &recording).unwrap();
         project::write(&path.join(project::EDIT), &edit).unwrap();
         // Known already, so nothing has to be read from a video.
