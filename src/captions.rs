@@ -171,18 +171,11 @@ fn place(text: &str, spoken: &[Span]) -> Vec<Word> {
     placed
 }
 
-fn lines(words: &[Word]) -> Vec<Caption> {
+fn joined(words: &[Word], letters: usize) -> Vec<Caption> {
     let mut captions: Vec<Caption> = Vec::new();
     for word in words {
-        let fits = captions.last().is_some_and(|last| {
-            let letters = last.text.chars().count();
-            let sentence = last.text.ends_with(['.', '?', '!']) && letters > 12;
-            word.start - last.end < 0.4
-                && !sentence
-                && letters + 1 + word.text.chars().count() <= LETTERS
-        });
         match captions.last_mut() {
-            Some(last) if fits => {
+            Some(last) if last.text.chars().count() + 1 + word.text.chars().count() <= letters => {
                 last.text.push(' ');
                 last.text.push_str(&word.text);
                 last.end = word.end;
@@ -194,6 +187,30 @@ fn lines(words: &[Word]) -> Vec<Caption> {
             }),
         }
     }
+    captions
+}
+
+fn lines(words: &[Word]) -> Vec<Caption> {
+    let mut letters = 0;
+    let phrases = words.chunk_by(|word, next| {
+        letters += word.text.chars().count() + 1;
+        let sentence = word.text.ends_with(['.', '?', '!']) && letters > 13;
+        let same = next.start - word.end < 0.4 && !sentence;
+        if !same {
+            letters = 0;
+        }
+        same
+    });
+    let mut captions: Vec<Caption> = phrases
+        .flat_map(|phrase| {
+            let full = joined(phrase, LETTERS);
+            // The narrowest lines of that number are about equally long.
+            (LETTERS / 2..LETTERS)
+                .map(|letters| joined(phrase, letters))
+                .find(|lines| lines.len() == full.len())
+                .unwrap_or(full)
+        })
+        .collect();
     // Short ones stay a little longer where nothing follows.
     for i in 0..captions.len() {
         let next = captions.get(i + 1).map_or(f64::MAX, |next| next.start);
@@ -525,5 +542,16 @@ mod tests {
         );
         assert!((captions[1].start - 5.).abs() < 0.01);
         assert_eq!(word_at("one two three", 0.99), 2);
+
+        let even = lines(&place(
+            "I opened the tomato soup, and there it is.",
+            &[[0., 3.]],
+        ));
+        assert_eq!(even.len(), 1);
+        let even = lines(&place(
+            "Now I opened the tomato soup, and there it is.",
+            &[[0., 3.]],
+        ));
+        assert_eq!(even[1].text, "soup, and there it is.");
     }
 }
