@@ -1166,10 +1166,19 @@ impl CameraPath {
         let mut state: Option<[Spring; 3]> = None;
         let mut pace = PACE;
         let mut hurry = 1.;
+        // Farther than any speed gets in one step.
+        let leap = (17. / rate).max(0.3);
+        let mut last = 0.;
         let views: Vec<_> = (0..count)
             .map(|step| {
                 let t = edit.source_time(step as f64 / rate);
                 let zoom = edit.zooms.iter().position(|z| t >= z.start && t < z.end);
+                // A camera on its way to another view would show the next
+                // picture from a place that belongs to the one before.
+                if begun && inside != zoom && !(0. ..leap).contains(&(t - last)) {
+                    state = None;
+                }
+                last = t;
                 let block = zoom.map(|i| edit.zooms[i]);
                 let mut scale = block.map_or(1., |zoom| zoom.scale.max(1.));
                 if let Some(zoom) = block {
@@ -1530,5 +1539,42 @@ mod tests {
         let click = stage.place([0.1; 2]);
         let half = 0.5 / view.scale;
         assert!((view.x - click[0]).abs() < half && (view.y - click[1]).abs() < half);
+    }
+
+    #[test]
+    fn a_cut_ends_the_zoom_that_lasts_until_it() {
+        let path = PointerPath::new(&Track::from_events(&[]), 9., 0.5, 1.);
+        let recording = Recording {
+            version: 1,
+            created: 0,
+            source: SourceKind::Screen,
+            width: 1000,
+            height: 1000,
+            scale: 1.,
+            duration: 9.,
+            media: None,
+        };
+        let mut edit = Edit::new(String::new(), &recording);
+        let zoom = |start, end, x| Zoom {
+            start,
+            end,
+            focus: Focus::Point { x, y: 0.5 },
+            scale: 2.,
+            pace: Pace::default(),
+            automatic: false,
+        };
+        let stage = Stage::new([1.; 2], [1000.; 2], 0., [0.; 3]);
+        assert!(edit.cut(3., 6.));
+        let scale = |edit: &Edit, t| {
+            CameraPath::new(edit, &path, [1000.; 2], &stage, None)
+                .at(t)
+                .scale
+        };
+        edit.zooms = vec![zoom(1., 4., 0.2)];
+        assert!(scale(&edit, 2.95) > 1.9);
+        assert!(scale(&edit, 3.05) < 1.01);
+        // One zoom on both sides goes on.
+        edit.zooms = vec![zoom(1., 7., 0.2)];
+        assert!(scale(&edit, 3.05) > 1.9);
     }
 }
