@@ -905,7 +905,8 @@ impl Improve {
     }
 }
 
-// Plays everything but the titles faster, as far as one can still follow it.
+// Plays everything but the titles faster, as far as one can still follow it, or
+// the pauses slower again.
 fn fit(edit: &mut Edit, seconds: f64, spoken: bool) -> Result<Option<String>, CenterFailure> {
     if !(1. ..=7200.).contains(&seconds) {
         return Err(wrong(format!("seconds: {seconds} has to be 1 to 7200")));
@@ -922,6 +923,17 @@ fn fit(edit: &mut Edit, seconds: f64, spoken: bool) -> Result<Option<String>, Ce
     if faster > 1.01 {
         for clip in edit.clips.iter_mut().filter(|clip| !title(clip)) {
             clip.speed = (clip.speed * faster).min(16.);
+        }
+    }
+    // Pauses need not go by faster than the wished length asks for.
+    let pause = |clip: &project::Clip| clip.still && clip.speed > 1.;
+    let pauses = edit.clips.iter().filter(|clip| pause(clip));
+    let hurried: f64 = pauses.map(project::Clip::length).sum();
+    let spare = seconds - edit.length();
+    if spare > 0. && hurried > 0. {
+        let slower = hurried / (hurried + spare);
+        for clip in edit.clips.iter_mut().filter(|clip| pause(clip)) {
+            clip.speed = (clip.speed * slower).max(1.);
         }
     }
     let now = edit.length();
