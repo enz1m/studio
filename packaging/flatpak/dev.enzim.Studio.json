@@ -71,8 +71,8 @@
         },
         {
           "type": "archive",
-          "url": "https://github.com/enz1m/studio/releases/download/v0.1.0/studio-cargo-vendor-0.1.0.tar.xz",
-          "sha256": "68c5fe19d8dc2a9ed768f0f31884e8eb0b6164d24c3cd1cd62fcf575f6815a20",
+          "url": "https://github.com/enz1m/studio/releases/download/v0.1.6/studio-cargo-vendor-0.1.6.tar.xz",
+          "sha256": "120b07227ad40ee16a33fd95cf167add1bfc36e925fa97d2ffbeeb7490ec30d9",
           "strip-components": 1
         }
       ]

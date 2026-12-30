@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.6 — 2026-12-30
+
+- Ask the Assistant to record, edit and export a video. Captions wrap more evenly and zooms end at the edge of the picture. The first window uses your chosen light or dark colors immediately. The app also redraws more reliably with software rendering.
+
 ## 0.1.5 — 2026-12-29
 
 - Files you import from a server folder are complete, even when the file has just grown. When you type a file extension yourself, Studio no longer adds it twice.
