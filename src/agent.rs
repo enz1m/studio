@@ -922,7 +922,10 @@ impl Studio {
                         "microphone": choice.microphone,
                         "computer_sound": choice.sound,
                         "camera": choice.camera,
-                        "note": "stop_recording ends it",
+                        "note": match self.jobs.stop_at {
+                            Some(_) => "it ends by itself and is ready to edit and export soon after",
+                            None => "stop_recording ends it",
+                        },
                     })));
                 }
                 if idle && self.jobs.trouble.is_some() {
