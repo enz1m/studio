@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.7 — 2026-12-30
+
+- Zooms that end at a cut now stop with the picture.
+
 ## 0.1.6 — 2026-12-30
 
 - Ask the Assistant to record, edit and export a video. Captions wrap more evenly and zooms end at the edge of the picture. The first window uses your chosen light or dark colors immediately. The app also redraws more reliably with software rendering.
