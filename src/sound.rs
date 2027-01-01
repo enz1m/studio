@@ -23,6 +23,7 @@ struct Voice {
     held: Vec<f32>,
     from: i64,
     ended: bool,
+    failed: bool,
     cleaner: Option<Cleaner>,
     level: Option<Level>,
     pcm: bool,
@@ -85,6 +86,7 @@ impl Voice {
             held: Vec::new(),
             from: 0,
             ended: false,
+            failed: false,
             cleaner: None,
             level: None,
             pcm: false,
@@ -97,11 +99,18 @@ impl Voice {
 
     fn pull(&mut self) {
         let sample = self.sink.try_pull_sample(gst::ClockTime::from_seconds(5));
+        let received = sample.is_some();
         let Some((buffer, at)) = sample
             .and_then(|sample| sample.buffer_owned())
             .and_then(|buffer| buffer.pts().map(|at| (buffer, at)))
         else {
             self.ended = true;
+            self.failed |= received
+                || !self.sink.is_eos()
+                || self
+                    .pipeline
+                    .bus()
+                    .is_some_and(|bus| bus.pop_filtered(&[gst::MessageType::Error]).is_some());
             if let Some(cleaner) = &mut self.cleaner {
                 cleaner.clean(std::iter::repeat_n(0., 4 * 480), &mut self.held);
             }
@@ -117,6 +126,8 @@ impl Voice {
             (at.nseconds() as f64 / 1e9 * f64::from(RATE)).round() as i64
         };
         let Ok(data) = buffer.map_readable() else {
+            self.failed = true;
+            self.ended = true;
             return;
         };
         let values = data
@@ -304,6 +315,43 @@ impl Mix {
             at: (from.max(0.) * f64::from(RATE)) as u64,
             stretch: Stretch::default(),
         })
+    }
+
+    pub(crate) fn for_export(
+        folder: &Path,
+        edit: &Edit,
+        clicks: &[f64],
+    ) -> Result<Option<Self>, ()> {
+        let inputs = crate::project::read_index(&folder.join("inputs.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<[bool; 2]>(&bytes).ok())
+            .unwrap_or_default();
+        let mut expected = 0;
+        for ((file, volume), required) in [(MICROPHONE, edit.voice), (SOUND, edit.sound)]
+            .into_iter()
+            .zip(inputs)
+        {
+            if volume > 0. && (required || folder.join(file).try_exists().map_err(|_| ())?) {
+                expected += 1;
+            }
+        }
+        let mix = Self::open(folder, edit, clicks, 0.);
+        if expected != mix.as_ref().map_or(0, |m| m.voices.len())
+            || edit.voice_start().is_some() != mix.as_ref().is_some_and(|m| m.narration.is_some())
+            || edit.music.is_some() != mix.as_ref().is_some_and(|m| m.band.is_some())
+        {
+            return Err(());
+        }
+        Ok(mix)
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.voices.iter().any(|(v, _)| v.failed)
+            || self.narration.as_ref().is_some_and(|(v, _)| v.failed)
+            || self
+                .band
+                .as_ref()
+                .is_some_and(|b| matches!(&b.tune, Err((v, _)) if v.failed))
     }
 
     /// The next `count` samples; silence after the end.

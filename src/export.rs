@@ -355,7 +355,8 @@ fn attempt(
     let edit = &plan.project().edit;
     let mut mix = match settings.format {
         Format::Gif => None,
-        _ => Mix::open(&plan.project().folder, edit, plan.clicks(), 0.),
+        _ => Mix::for_export(&plan.project().folder, edit, plan.clicks())
+            .map_err(|()| MediaFailure("export-sound-lost"))?,
     };
     let layouts = |usage| {
         if wanted {
@@ -433,7 +434,11 @@ fn attempt(
             if let (Some(mix), Output::Video(writer)) = (&mut mix, &mut writer) {
                 let samples = |n: u64| n * u64::from(sound::RATE) / u64::from(settings.rate);
                 let (from, to) = (samples(n), samples(n + 1));
-                writer.push_sound(sound::buffer(&mix.next((to - from) as usize), from))?;
+                let audio = mix.next((to - from) as usize);
+                if mix.failed() {
+                    return Err(Problem::from(MediaFailure("export-sound-lost")));
+                }
+                writer.push_sound(sound::buffer(&audio, from))?;
             }
             while waiting.iter().filter(|new| **new).count() >= Offscreen::AHEAD
                 || (n + 1 == frames && !waiting.is_empty())
