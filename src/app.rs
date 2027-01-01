@@ -1514,7 +1514,11 @@ impl Studio {
                             .map_err(|_| "video-unreadable")?
                             .map_err(|error| {
                                 eprintln!("could not open video: {error}");
-                                "video-unreadable"
+                                if error.is::<library::AudioImport>() {
+                                    "video-sound-unreadable"
+                                } else {
+                                    "video-unreadable"
+                                }
                             })
                     },
                     Message::Imported,

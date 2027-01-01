@@ -330,9 +330,15 @@ pub fn import_video(
             media: Some(media_name),
         };
         recording.check()?;
-        if sound::plays(&dest) {
-            let _ = extract_audio(&dest, &folder.join(SOUND));
+        let audio = has_audio(&dest).map_err(|_| AudioImport)?;
+        if audio {
+            let sound = folder.join(SOUND);
+            extract_audio(&dest, &sound).map_err(|_| AudioImport)?;
+            if !sound::plays(&sound) {
+                return Err(AudioImport.into());
+            }
         }
+        project::write(&folder.join("inputs.json"), &[false, audio])?;
         project::write(&folder.join(RECORDING), &recording)?;
         Ok(folder.clone())
     })();
@@ -340,6 +346,42 @@ pub fn import_video(
         let _ = std::fs::remove_dir_all(&folder);
     }
     result
+}
+
+#[derive(Debug)]
+pub(crate) struct AudioImport;
+
+impl std::fmt::Display for AudioImport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Studio couldn’t read the sound in this video.")
+    }
+}
+impl std::error::Error for AudioImport {}
+
+fn has_audio(path: &Path) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+    let pipeline = gst::parse::launch("filesrc name=src ! parsebin ! fakesink")?
+        .downcast::<gst::Pipeline>()
+        .map_err(|_| "not a pipeline")?;
+    pipeline
+        .by_name("src")
+        .ok_or("no source")?
+        .set_property("location", path);
+    let bus = pipeline.bus().ok_or("no bus")?;
+    pipeline.set_state(gst::State::Paused)?;
+    let message = bus.timed_pop_filtered(
+        gst::ClockTime::from_seconds(10),
+        &[gst::MessageType::StreamCollection, gst::MessageType::Error],
+    );
+    // Let dynamic pads finish linking before tearing the pipeline down.
+    let _ = pipeline.state(gst::ClockTime::from_seconds(10));
+    let _ = pipeline.set_state(gst::State::Null);
+    match message.as_ref().map(|message| message.view()) {
+        Some(gst::MessageView::StreamCollection(streams)) => Ok(streams
+            .stream_collection()
+            .iter()
+            .any(|stream| stream.stream_type().contains(gst::StreamType::AUDIO))),
+        _ => Err(AudioImport.into()),
+    }
 }
 
 // Extracts the audio stream of an imported video into `sound.mkv` so playback,
@@ -362,15 +404,22 @@ fn extract_audio(from: &Path, to: &Path) -> Result<(), Box<dyn std::error::Error
         .ok_or("no sink")?
         .set_property("location", to);
     pipeline.set_state(gst::State::Playing)?;
-    let ended = pipeline
-        .bus()
-        .and_then(|bus| {
-            bus.timed_pop_filtered(
+    let mut bytes = 0;
+    let ended = pipeline.bus().is_some_and(|bus| {
+        loop {
+            if let Some(message) = bus.timed_pop_filtered(
                 gst::ClockTime::from_seconds(120),
                 &[gst::MessageType::Eos, gst::MessageType::Error],
-            )
-        })
-        .is_some_and(|message| message.type_() == gst::MessageType::Eos);
+            ) {
+                break message.type_() == gst::MessageType::Eos;
+            }
+            let written = std::fs::metadata(to).map_or(0, |m| m.len());
+            if written <= bytes {
+                break false;
+            }
+            bytes = written;
+        }
+    });
     let _ = pipeline.set_state(gst::State::Null);
     if !ended {
         let _ = std::fs::remove_file(to);

@@ -306,3 +306,4 @@ export-gif-tip = GIF loops without sound. Choose MP4 for audio or longer clips.
 export-measured = { $file } · { $size }
 export-picture-lost = Studio couldn’t read all the pictures. Check the recording and try exporting again.
 export-sound-lost = Studio couldn’t read all the sound. Check the audio files and try exporting again.
+video-sound-unreadable = Studio couldn’t import the sound. The original video is unchanged. Try importing it again.
