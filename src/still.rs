@@ -261,8 +261,12 @@ struct Packet {
 /// The time of the last picture, which a file that was cut short does not state.
 #[must_use]
 pub fn last(screen: &Path) -> Option<f64> {
-    let times = packets(screen)?.into_iter().map(|packet| packet.at);
-    times.max_by(f64::total_cmp)
+    let mut last = None;
+    scan(screen, |packet| {
+        last = Some(packet.at.max(last.unwrap_or(0.)));
+        true
+    })?;
+    last
 }
 
 // When a picture is stored that does not need the ones before.
@@ -272,6 +276,18 @@ pub(crate) fn complete(screen: &Path) -> Vec<f64> {
 }
 
 fn packets(screen: &Path) -> Option<Vec<Packet>> {
+    let mut found = Vec::new();
+    scan(screen, |packet| {
+        if found.len() == crate::project::MAX_VIDEO_PACKETS {
+            return false;
+        }
+        found.push(packet);
+        true
+    })?;
+    Some(found)
+}
+
+fn scan(screen: &Path, mut visit: impl FnMut(Packet) -> bool) -> Option<()> {
     gst::init().ok()?;
     let pipeline =
         gst::parse::launch("filesrc name=file ! matroskademux ! appsink name=out sync=false")
@@ -283,27 +299,25 @@ fn packets(screen: &Path) -> Option<Vec<Packet>> {
         .by_name("out")?
         .downcast::<gst_app::AppSink>()
         .ok()?;
-    let mut found = Vec::new();
     if pipeline.set_state(gst::State::Playing).is_ok() {
         while let Some(sample) = sink.try_pull_sample(gst::ClockTime::from_seconds(5)) {
             let Some(buffer) = sample.buffer() else {
                 continue;
             };
             if let Some(at) = buffer.pts() {
-                if found.len() == crate::project::MAX_VIDEO_PACKETS {
-                    let _ = pipeline.set_state(gst::State::Null);
-                    return None;
-                }
-                found.push(Packet {
+                if !visit(Packet {
                     at: at.nseconds() as f64 / 1e9,
                     size: buffer.size(),
                     delta: buffer.flags().contains(gst::BufferFlags::DELTA_UNIT),
-                });
+                }) {
+                    let _ = pipeline.set_state(gst::State::Null);
+                    return None;
+                }
             }
         }
     }
     let _ = pipeline.set_state(gst::State::Null);
-    Some(found)
+    Some(())
 }
 
 /// Puts spans in order and joins those that touch.

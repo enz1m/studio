@@ -735,9 +735,8 @@ pub async fn start(
                 });
             }
             Err(error) => {
-                // Retrying an encoder truncates the previous attempt. On
-                // device loss let the library salvage any packets instead.
-                if crate::recovery::device_lost(&error.to_string()) {
+                // A new encoder would truncate any pictures already written.
+                if crate::recovery::device_lost(&error.to_string()) || !empty_media(&folder) {
                     source.close().await;
                     return Err(Interrupted(folder).into());
                 }
@@ -750,9 +749,25 @@ pub async fn start(
         }
     }
     source.close().await;
-    // Nothing was recorded, so only files of failed attempts are in there.
-    let _ = std::fs::remove_dir_all(&folder);
+    if empty_media(&folder) {
+        let _ = std::fs::remove_dir_all(&folder);
+    }
     Err(last)
+}
+
+fn empty_media(folder: &Path) -> bool {
+    [
+        SCREEN,
+        project::CAMERA,
+        project::WITNESS,
+        project::MICROPHONE,
+        project::SOUND,
+    ]
+    .iter()
+    .all(|name| match std::fs::symlink_metadata(folder.join(name)) {
+        Ok(file) => file.is_file() && file.len() == 0,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    })
 }
 
 pub(crate) const PICTURES: &str = "matroskamux writing-app=Studio min-cluster-duration=0";
@@ -878,11 +893,12 @@ impl Camcorder {
     // Completes the file, which goes away when there is nothing in it.
     fn finish(&self, folder: &Path) {
         let file = folder.join(project::CAMERA);
-        let written = || std::fs::metadata(&file).is_ok_and(|file| file.len() > 0);
-        if written() {
+        if std::fs::metadata(&file).is_ok_and(|file| file.len() > 0) {
             end(&self.pipeline);
         }
-        if !written() || still::last(&file).is_none() {
+        if self.pipeline.set_state(gst::State::Null).is_ok()
+            && std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() == 0)
+        {
             let _ = std::fs::remove_file(file);
         }
     }
