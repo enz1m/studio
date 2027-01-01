@@ -829,6 +829,7 @@ fn works(encoder: &str) -> Result<bool, Problem> {
 struct Camcorder {
     pipeline: gst::Pipeline,
     mirror: gst_app::AppSink,
+    lost: bool,
     _remote: OwnedFd,
 }
 
@@ -856,7 +857,7 @@ impl Camcorder {
              video/x-raw,framerate=[1/1,12/1] ! aspectratiocrop aspect-ratio=1/1 ! \
              videoconvertscale ! \
              video/x-raw,format=RGBA,width={MIRROR},height={MIRROR},pixel-aspect-ratio=1/1 ! \
-             appsink name=mirror sync=false max-buffers=1 drop=true",
+             appsink name=mirror wait-on-eos=false sync=false max-buffers=1 drop=true",
             remote.as_raw_fd()
         ))?
         .downcast::<gst::Pipeline>()
@@ -883,6 +884,7 @@ impl Camcorder {
         let camcorder = Self {
             pipeline,
             mirror,
+            lost: false,
             _remote: remote,
         };
         // A camera that does not answer blocks this.
@@ -892,9 +894,12 @@ impl Camcorder {
     }
 
     // Completes the file, which goes away when there is nothing in it.
-    fn finish(&self, folder: &Path, lost: bool) {
+    fn finish(&self, folder: &Path) {
         let file = folder.join(project::CAMERA);
-        if !lost && std::fs::metadata(&file).is_ok_and(|file| file.len() > 0) {
+        if !self.lost
+            && !self.mirror.is_eos()
+            && std::fs::metadata(&file).is_ok_and(|file| file.len() > 0)
+        {
             end(&self.pipeline);
         }
         if self.pipeline.set_state(gst::State::Null).is_ok()
@@ -1514,12 +1519,13 @@ impl Recorder {
                     .camera
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .as_ref()
+                    .as_mut()
                     .is_some_and(|camera| {
-                        camera.pipeline.bus().is_some_and(|bus| {
+                        camera.lost |= camera.pipeline.bus().is_some_and(|bus| {
                             bus.pop_filtered(&[gst::MessageType::Error, gst::MessageType::Eos])
                                 .is_some()
-                        })
+                        });
+                        camera.lost
                     }),
             loudness: before.loudness,
             system_level: before.system_level,
@@ -1611,7 +1617,7 @@ impl Recorder {
             .take();
         tokio::task::spawn_blocking(move || {
             if let Some(camera) = camera {
-                camera.finish(&folder, camera.mirror.is_eos());
+                camera.finish(&folder);
             }
             pipeline.set_state(gst::State::Null)?;
             drop(reserve);
