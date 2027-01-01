@@ -180,7 +180,10 @@ impl Footage {
         drop(screen);
         let camera = project.camera();
         if camera.exists() {
-            picture.person = Reader::open(&camera).ok()?.at(at[1]).map(Box::new);
+            picture.person = Reader::open(&camera)
+                .ok()
+                .and_then(|mut reader| reader.camera_at(at[1]))
+                .map(Box::new);
         }
         Some(picture)
     }
@@ -264,7 +267,10 @@ impl Footage {
     }
 
     pub(crate) fn at_times(&mut self, [t, camera]: [f64; 2]) -> Option<Picture> {
-        let person = self.person.as_mut().and_then(|person| person.at(camera));
+        let person = self
+            .person
+            .as_mut()
+            .and_then(|person| person.camera_at(camera));
         Some(Picture {
             person: person.map(Box::new),
             ..self.screen.at(t)?
@@ -665,6 +671,12 @@ impl Reader {
             }
         }
         self.current.clone()
+    }
+
+    fn camera_at(&mut self, t: f64) -> Option<Picture> {
+        let picture = self.at(t)?;
+        // Studio writes the camera at 30 frames per second.
+        (!self.ended || t < picture.time + 1. / 30.).then_some(picture)
     }
 
     fn seek(&mut self, t: f64) {

@@ -614,6 +614,7 @@ pub struct Status {
     pub ended: bool,
     pub low_space: bool,
     pub graphics_lost: bool,
+    pub camera_lost: bool,
 }
 
 /// Starts recording into a new folder in `library`.
@@ -891,9 +892,9 @@ impl Camcorder {
     }
 
     // Completes the file, which goes away when there is nothing in it.
-    fn finish(&self, folder: &Path) {
+    fn finish(&self, folder: &Path, lost: bool) {
         let file = folder.join(project::CAMERA);
-        if std::fs::metadata(&file).is_ok_and(|file| file.len() > 0) {
+        if !lost && std::fs::metadata(&file).is_ok_and(|file| file.len() > 0) {
             end(&self.pipeline);
         }
         if self.pipeline.set_state(gst::State::Null).is_ok()
@@ -1479,6 +1480,13 @@ impl Recorder {
         }
     }
 
+    pub(crate) fn has_camera(&self) -> bool {
+        self.camera
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
     /// What the camera sees: a small square of pixels, if there is a new one.
     #[must_use]
     pub fn mirror(&self) -> Option<(u32, Vec<u8>)> {
@@ -1501,6 +1509,18 @@ impl Recorder {
         let mut status = Status {
             ended: before.ended,
             graphics_lost: before.graphics_lost,
+            camera_lost: before.camera_lost
+                || self
+                    .camera
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_ref()
+                    .is_some_and(|camera| {
+                        camera.pipeline.bus().is_some_and(|bus| {
+                            bus.pop_filtered(&[gst::MessageType::Error, gst::MessageType::Eos])
+                                .is_some()
+                        })
+                    }),
             loudness: before.loudness,
             system_level: before.system_level,
             ..Status::default()
@@ -1591,7 +1611,7 @@ impl Recorder {
             .take();
         tokio::task::spawn_blocking(move || {
             if let Some(camera) = camera {
-                camera.finish(&folder);
+                camera.finish(&folder, camera.mirror.is_eos());
             }
             pipeline.set_state(gst::State::Null)?;
             drop(reserve);

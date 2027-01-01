@@ -126,7 +126,11 @@ fn control(studio: &Studio) -> View<'_> {
     let text = match &studio.capture {
         Some(Capture::Running(_)) => {
             let seconds = status.length as u64;
-            format!("{}:{:02}", seconds / 60, seconds % 60)
+            if status.camera_lost {
+                tr("camera-offline")
+            } else {
+                format!("{}:{:02}", seconds / 60, seconds % 60)
+            }
         }
         Some(Capture::Counting(until, _)) => {
             let left = until.saturating_duration_since(Instant::now());

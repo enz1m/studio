@@ -1197,9 +1197,30 @@ impl Studio {
                     self.capture = Some(Capture::Preparing);
                 }
                 if let Some(Capture::Running(recorder)) = &self.capture {
+                    let warned = self.status.camera_lost;
                     self.status = recorder.status(self.status);
                     crate::indicator::levels(self.status);
-                    if let Some((side, pixels)) = recorder.mirror() {
+                    if self.choice.camera && (self.status.camera_lost || !recorder.has_camera()) {
+                        self.status.camera_lost = true;
+                        self.mirror = None;
+                        if !warned && !self.status.ended {
+                            let text = tr("camera-stopped");
+                            return Task::future(async move {
+                                use ashpd::desktop::notification::{
+                                    Notification, NotificationProxy,
+                                };
+                                if let Ok(proxy) = NotificationProxy::new().await {
+                                    let _ = proxy
+                                        .add_notification(
+                                            "camera-stopped",
+                                            Notification::new(&text),
+                                        )
+                                        .await;
+                                }
+                            })
+                            .discard();
+                        }
+                    } else if let Some((side, pixels)) = recorder.mirror() {
                         let handle = iced::widget::image::Handle::from_rgba(side, side, pixels);
                         self.mirror = Some(handle);
                     }
@@ -1375,6 +1396,8 @@ impl Studio {
                             self.notice = Some(tr("graphics-saved"));
                         } else if self.status.low_space {
                             self.notice = Some(tr("record-low-space"));
+                        } else if self.status.camera_lost {
+                            self.notice = Some(tr("camera-ended"));
                         } else if self.editor.as_ref().is_some_and(unseen) {
                             self.notice = Some(tr("record-unseen"));
                         }

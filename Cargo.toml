@@ -14,7 +14,7 @@ resolver = "3"
 
 [dependencies]
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
-ashpd = { version = "=0.13.13", default-features = false, features = ["tokio", "background", "camera", "file_chooser", "open_uri", "screencast"] }
+ashpd = { version = "=0.13.13", default-features = false, features = ["tokio", "background", "camera", "file_chooser", "notification", "open_uri", "screencast"] }
 bytemuck = { version = "1", features = ["derive"] }
 gif = { version = "0.14", default-features = false, features = ["std"] }
 dma-texture = { path = "dma-texture" }
