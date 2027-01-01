@@ -1680,12 +1680,13 @@ pub fn complete(folder: &Path, finished: Option<Recording>) -> Result<Project, P
     };
     let drawn = folder.join(project::WITNESS);
     if drawn.exists() {
-        let events = witness::read(&screen, &drawn, recording.scale).unwrap_or_else(|error| {
-            eprintln!("the pointer could not be read: {error}");
-            Vec::new()
-        });
-        pointer::write(&folder.join(POINTER), &events)?;
-        std::fs::remove_file(&drawn)?;
+        match witness::read(&screen, &drawn, recording.scale) {
+            Ok(events) => {
+                pointer::write(&folder.join(POINTER), &events)?;
+                std::fs::remove_file(&drawn)?;
+            }
+            Err(error) => eprintln!("the pointer could not be read: {error}"),
+        }
     }
     project::write(&folder.join(RECORDING), &recording)?;
     Ok(Project::open(folder)?)
@@ -1840,6 +1841,29 @@ fn index(file: &Path, muxer: &str) -> Result<(), Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_pointer_recording_keeps_both_sources() -> Result<(), Problem> {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path();
+        let recording = Recording {
+            version: project::VERSION,
+            created: 0,
+            source: SourceKind::Screen,
+            width: 320,
+            height: 240,
+            scale: 1.,
+            duration: 1.,
+            media: None,
+        };
+        std::fs::write(folder.join(SCREEN), b"screen")?;
+        std::fs::write(folder.join(project::WITNESS), b"partial")?;
+        std::fs::write(folder.join(POINTER), b"existing")?;
+        complete(folder, Some(recording))?;
+        assert_eq!(std::fs::read(folder.join(project::WITNESS))?, b"partial");
+        assert_eq!(std::fs::read(folder.join(POINTER))?, b"existing");
+        Ok(())
+    }
 
     #[test]
     fn early_window_commit_does_not_cost_an_entire_refresh() {

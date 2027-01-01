@@ -72,6 +72,9 @@ pub fn read(
             _ => {}
         }
     }
+    if plain.failed() || drawn.failed() {
+        return Err("The pointer recording could not be decoded completely.".into());
+    }
     Ok(events)
 }
 

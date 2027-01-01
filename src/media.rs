@@ -637,6 +637,9 @@ impl Reader {
     pub fn advance(&mut self) -> Option<Picture> {
         let picture = self.next.take()?;
         self.next = self.pull();
+        if self.next.is_none() && !self.ended && !self.failed() {
+            self.broken = Some("The picture could not be decoded.".into());
+        }
         let before = self.current.replace(picture.clone());
         if let Some(before) = before.filter(|_| self.back) {
             let bytes = before.width as usize * before.height as usize * 3 / 2;
