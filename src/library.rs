@@ -28,6 +28,7 @@ pub struct Entry {
     /// Seconds of the finished video.
     pub length: f64,
     pub poster: Option<Handle>,
+    pub unavailable: Option<String>,
     pub private: bool,
     /// The poster is missing or shows an older edit; see [`paint`].
     pub outdated: bool,
@@ -85,41 +86,65 @@ pub fn put_back(aside: &Path) -> std::io::Result<PathBuf> {
     Ok(folder)
 }
 
-/// Every readable recording, newest first.
+/// Recordings in the library, newest first.
 #[must_use]
 pub fn list(folder: &Path) -> Vec<Entry> {
-    projects(folder)
-        .into_iter()
-        .map(|project| {
-            let private = project.edit.private();
-            if private && let Ok(_lock) = project.lock_pictures() {
-                let _ = clear_pictures(&project.folder);
-            }
-            let poster = (!private)
-                .then(|| project.folder.join(POSTER))
-                .filter(|path| !outdated(&project) && project::check_image(path).is_ok())
-                .and_then(|path| image::open(path).ok())
-                .map(|poster| {
-                    let rgba = poster.into_rgba8();
-                    Handle::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
-                });
-            Entry {
-                private,
-                outdated: !private && poster.is_none(),
-                poster,
-                ratio: project.edit.style.shape.ratio(&project.recording),
-                length: project.edit.length(),
-                name: project.edit.name,
-                recording: project.recording,
-                folder: project.folder,
-            }
-        })
-        .collect()
+    let mut entries = Vec::new();
+    let projects = scan(folder, |path, error| {
+        let Ok(recording) = project::read::<Recording>(&path.join(RECORDING)) else {
+            return;
+        };
+        if recording.duration <= 0. || recording.check().is_err() {
+            return;
+        }
+        entries.push(Entry {
+            name: project::name_of(path),
+            folder: path.to_owned(),
+            ratio: f64::from(recording.width) / f64::from(recording.height),
+            length: recording.duration,
+            recording,
+            poster: None,
+            private: true,
+            outdated: false,
+            unavailable: Some(error.to_string()),
+        });
+    });
+    entries.extend(projects.into_iter().map(|project| {
+        let private = project.edit.private();
+        if private && let Ok(_lock) = project.lock_pictures() {
+            let _ = clear_pictures(&project.folder);
+        }
+        let poster = (!private)
+            .then(|| project.folder.join(POSTER))
+            .filter(|path| !outdated(&project) && project::check_image(path).is_ok())
+            .and_then(|path| image::open(path).ok())
+            .map(|poster| {
+                let rgba = poster.into_rgba8();
+                Handle::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
+            });
+        Entry {
+            private,
+            unavailable: None,
+            outdated: !private && poster.is_none(),
+            poster,
+            ratio: project.edit.style.shape.ratio(&project.recording),
+            length: project.edit.length(),
+            name: project.edit.name,
+            recording: project.recording,
+            folder: project.folder,
+        }
+    }));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.recording.created));
+    entries
 }
 
 /// Every readable recording with its edit, newest first.
 #[must_use]
 pub fn projects(folder: &Path) -> Vec<Project> {
+    scan(folder, |_, _| {})
+}
+
+fn scan(folder: &Path, mut unavailable: impl FnMut(&Path, std::io::Error)) -> Vec<Project> {
     let mut projects: Vec<Project> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
@@ -128,7 +153,9 @@ pub fn projects(folder: &Path) -> Vec<Project> {
             if path.extension()? != EXTENSION {
                 return None;
             }
-            let mut project = Project::open(&path).ok()?;
+            let mut project = Project::open(&path)
+                .map_err(|error| unavailable(&path, error))
+                .ok()?;
             if project.recording.duration <= 0. {
                 // Zero duration also means a recording is still in progress.
                 let directory = std::fs::File::open(&path).ok()?;

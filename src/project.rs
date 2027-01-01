@@ -1381,7 +1381,13 @@ pub(crate) fn local_file(folder: &Path, name: &str) -> io::Result<()> {
             "Project media must use a file name inside the project.",
         ));
     }
-    let file = fs::symlink_metadata(folder.join(name))?;
+    let file = fs::symlink_metadata(folder.join(name)).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            io::Error::new(error.kind(), format!("Missing file: {name}"))
+        } else {
+            error
+        }
+    })?;
     if !file.is_file() || file.nlink() != 1 {
         return Err(invalid(format!(
             "{name} must be an ordinary file without links."
@@ -1526,7 +1532,7 @@ pub(crate) fn create(folder: &Path, name: &str) -> io::Result<PathBuf> {
     }
 }
 
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
     serde_json::from_slice(&read_index(path)?).map_err(io::Error::from)
 }
 

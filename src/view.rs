@@ -579,6 +579,11 @@ fn card(entry: &Entry, across: f32) -> View<'_> {
             .content_fit(ContentFit::Cover)
             .border_radius(8)
             .into(),
+        None if entry.unavailable.is_some() => {
+            enz_text(entry.unavailable.clone().unwrap_or_default())
+                .size(TextSize::Footnote)
+                .into_element()
+        }
         None => enz_text(tr(if entry.private {
             "privacy-hidden"
         } else {
