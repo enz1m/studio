@@ -306,7 +306,7 @@ impl Default for CardMenu {
 }
 
 pub struct Studio {
-    pub retry: Option<(PathBuf, Settings)>,
+    pub retry: Option<export::Retry>,
     instance: Option<SingleInstance>,
     pub agent: AgentProcess<Message>,
     pub center: Option<CenterHost<Call>>,
@@ -1583,7 +1583,7 @@ impl Studio {
                     .discard();
             }
             Message::RetryExport => {
-                if let Some((folder, settings)) = self.retry.take() {
+                if let Some((folder, settings, recording, edit)) = self.retry.take() {
                     let opened = self.update(Message::Open(folder.clone()));
                     if self
                         .editor
@@ -1592,7 +1592,7 @@ impl Studio {
                     {
                         self.settings = settings;
                         self.export_open = true;
-                        return Task::batch([opened, self.export()]);
+                        return Task::batch([opened, self.export_edit(Some((recording, edit)))]);
                     }
                     return opened;
                 }
@@ -2352,6 +2352,10 @@ impl Studio {
     }
 
     fn export(&mut self) -> Task<Message> {
+        self.export_edit(None)
+    }
+
+    fn export_edit(&mut self, retry: Option<(crate::project::Recording, Edit)>) -> Task<Message> {
         if matches!(self.export, Some(Export::Running(_))) {
             return Task::none();
         }
@@ -2361,19 +2365,35 @@ impl Studio {
         editor.playing = None;
         self.cancel = Arc::default();
         self.retry = None;
-        if editor.project.folder.parent() == Some(self.folder.as_path())
-            && let Some(name) = editor.project.folder.file_name().and_then(|n| n.to_str())
-        {
-            let _ =
-                crate::project::write(&self.folder.join(export::PENDING), &(name, self.settings));
-        }
+        let library = self.folder.clone();
         let plan = editor.finished(self.cancel.clone());
         let settings = self.settings;
         self.export = Some(Export::Running(0.));
         self.exporting = Instant::now();
         self.copied = false;
         export::start(
-            move || plan().ok_or_else(|| "cancelled".to_owned()),
+            move || {
+                let mut plan = plan().ok_or_else(|| "cancelled".to_owned())?;
+                if let Some((recording, edit)) = retry {
+                    if recording != plan.project().recording {
+                        return Err("The recording changed.".into());
+                    }
+                    edit.check_open(&plan.project().folder, &recording)
+                        .map_err(|e| e.to_string())?;
+                    plan = Arc::new(plan.with_edit(edit));
+                }
+                let project = plan.project();
+                if project.folder.parent() == Some(library.as_path())
+                    && let Some(name) = project.folder.file_name().and_then(|n| n.to_str())
+                {
+                    crate::project::write(
+                        &library.join(export::PENDING),
+                        &(name, settings, &project.recording, &project.edit),
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                Ok(plan)
+            },
             settings,
             self.folder.clone(),
             self.cancel.clone(),

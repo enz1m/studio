@@ -1442,7 +1442,7 @@ impl Edit {
         Ok(())
     }
 
-    fn check_open(&self, folder: &Path, recording: &Recording) -> io::Result<()> {
+    pub(crate) fn check_open(&self, folder: &Path, recording: &Recording) -> io::Result<()> {
         if self.version > VERSION {
             return Err(invalid("This edit needs a newer version of Studio."));
         }

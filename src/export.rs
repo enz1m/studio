@@ -41,16 +41,23 @@ pub enum Format {
 
 pub const PENDING: &str = ".studio-export.json";
 
-pub fn retry(folder: &Path) -> Option<(PathBuf, Settings)> {
-    let (name, settings): (String, Settings) =
-        serde_json::from_slice(&std::fs::read(folder.join(PENDING)).ok()?).ok()?;
+pub type Retry = (
+    PathBuf,
+    Settings,
+    crate::project::Recording,
+    crate::project::Edit,
+);
+
+pub fn retry(folder: &Path) -> Option<Retry> {
+    let (name, settings, recording, edit): Retry =
+        serde_json::from_slice(&crate::project::read_index(&folder.join(PENDING)).ok()?).ok()?;
     let path = folder.join(&name);
     (path.parent() == Some(folder)
-        && name.ends_with(".studio")
+        && name.extension().is_some_and(|ext| ext == "studio")
         && path.is_dir()
         && (1..=120).contains(&settings.rate)
         && (1..=4320).contains(&settings.short))
-    .then_some((path, settings))
+    .then_some((path, settings, recording, edit))
 }
 
 impl Format {

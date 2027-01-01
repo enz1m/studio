@@ -293,6 +293,13 @@ impl Plan {
     }
 
     #[must_use]
+    pub(crate) fn with_edit(&self, edit: crate::project::Edit) -> Self {
+        let mut project = self.project.clone();
+        project.edit = edit;
+        Self::new(project, self.track.clone())
+    }
+
+    #[must_use]
     pub fn picture_times(&self, t: f64) -> [f64; 2] {
         let at = self.project.edit.source_time(t);
         let next = self.redraws.partition_point(|r| r[1] <= at);
