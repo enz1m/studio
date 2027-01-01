@@ -137,3 +137,7 @@ before building offline.
 
 Studio is distributed under the [MIT license](LICENSE).
 See [third-party notices](THIRD-PARTY.md) for bundled assets and components.
+
+## Community
+
+Questions, ideas or something to show? Join the [enzimOS forum](https://forum.enzim.dev).
