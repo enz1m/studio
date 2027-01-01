@@ -154,7 +154,15 @@ impl Gif {
 
     fn write(&mut self, until: u64) {
         if let Some((mut frame, from)) = self.held.take() {
-            frame.delay = (until - from).clamp(1, u64::from(u16::MAX)) as u16;
+            let mut left = (until - from).max(1);
+            while left > u64::from(u16::MAX) {
+                frame.delay = u16::MAX;
+                if self.frames.send(frame.clone()).is_err() {
+                    return;
+                }
+                left -= u64::from(u16::MAX);
+            }
+            frame.delay = left as u16;
             // Why the writer stopped is told at the end.
             let _ = self.frames.send(frame);
         }
