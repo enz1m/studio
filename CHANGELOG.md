@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.8 — 2027-01-01
+
+- Studio shows missing audio inputs and lets you mute them. When you retry an export, you can choose which edit to use.
+
 ## 0.1.7 — 2026-12-30
 
 - Zooms that end at a cut now stop with the picture.

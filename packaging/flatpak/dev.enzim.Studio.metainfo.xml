@@ -23,6 +23,9 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.8" date="2027-01-01">
+      <description><p>Studio shows missing audio inputs and lets you mute them. When you retry an export, you can choose which edit to use.</p></description>
+    </release>
     <release version="0.1.7" date="2026-12-30">
       <description><p>Zooms that end at a cut now stop with the picture.</p></description>
     </release>
