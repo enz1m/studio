@@ -2304,6 +2304,40 @@ fn seconds<'a>(
 fn audio(editor: &Editor) -> View<'_> {
     let mut page = column![heading("audio-mix")].spacing(12);
     let edit = &editor.project.edit;
+    for (i, label) in ["voice", "sound"].into_iter().enumerate() {
+        if editor.recorded[i] && !editor.heard[i] {
+            let muted = [edit.voice, edit.sound][i] == 0.;
+            let name = tr(label);
+            let mut missing = row![
+                enz_text(tr_with(
+                    if muted {
+                        "input-muted"
+                    } else {
+                        "input-missing"
+                    },
+                    &[("name", &name)]
+                ))
+                .tone(TextTone::Muted)
+                .into_element()
+            ]
+            .spacing(8)
+            .align_y(iced::Center);
+            if !muted {
+                missing = missing.push(button(
+                    "input-mute",
+                    set(move |edit| {
+                        if i == 0 {
+                            edit.voice = 0.;
+                        } else {
+                            edit.sound = 0.;
+                        }
+                    }),
+                    ButtonKind::Secondary,
+                ));
+            }
+            page = page.push(missing);
+        }
+    }
     if editor.heard[0] {
         page = page.push(slider("voice", 0.0..=2., edit.voice, percent, |e, v| {
             e.voice = v;

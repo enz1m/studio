@@ -54,6 +54,7 @@ pub struct Editor {
     first: f64,
     /// Whether the microphone and the computer's sound were recorded.
     pub heard: [bool; 2],
+    pub recorded: [bool; 2],
     /// A camera was recorded.
     pub filmed: bool,
     /// The app is listening for captions, or found none.
@@ -148,6 +149,7 @@ impl Editor {
             at: 0.,
             playing: None,
             selected: None,
+            recorded: sound::recorded_inputs(folder),
             heard: [MICROPHONE, SOUND].map(|file| folder.join(file).exists()),
             filmed: project.camera().exists(),
             listening: None,

@@ -313,3 +313,6 @@ camera-ended = The camera stopped during recording. Studio kept the screen recor
 retry-which = Export the version on screen or the one saved when the export started?
 retry-screen = On screen
 retry-saved = Earlier version
+input-missing = { $name } is missing
+input-muted = { $name } is missing and muted
+input-mute = Mute

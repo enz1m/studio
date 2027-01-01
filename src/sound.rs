@@ -268,6 +268,34 @@ pub fn added(edit: &Edit) -> bool {
     edit.narration.is_some() || edit.style.click_sound || edit.music.is_some()
 }
 
+#[test]
+fn an_absent_input_needs_an_explicit_mute() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    crate::project::write(&folder.join("inputs.json"), &[true, false]).unwrap();
+    let recording = crate::project::Recording {
+        version: crate::project::VERSION,
+        created: 0,
+        source: crate::project::SourceKind::Screen,
+        width: 320,
+        height: 240,
+        scale: 1.,
+        duration: 1.,
+        media: None,
+    };
+    let mut edit = Edit::new("Take".into(), &recording);
+    assert!(Mix::for_export(folder, &edit, &[]).is_err());
+    edit.voice = 0.;
+    assert!(Mix::for_export(folder, &edit, &[]).is_ok());
+}
+
+pub(crate) fn recorded_inputs(folder: &Path) -> [bool; 2] {
+    crate::project::read_index(&folder.join("inputs.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 impl Mix {
     /// `None` when there is nothing to hear.
     #[must_use]
@@ -322,10 +350,7 @@ impl Mix {
         edit: &Edit,
         clicks: &[f64],
     ) -> Result<Option<Self>, ()> {
-        let inputs = crate::project::read_index(&folder.join("inputs.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<[bool; 2]>(&bytes).ok())
-            .unwrap_or_default();
+        let inputs = recorded_inputs(folder);
         let mut expected = 0;
         for ((file, volume), required) in [(MICROPHONE, edit.voice), (SOUND, edit.sound)]
             .into_iter()
