@@ -1,8 +1,6 @@
 //! What a recording and its edit look like on disk.
 //!
-//! A recording is one folder. `recording.json` and the media files are written
-//! while recording and never change afterwards. `edit.json` holds every choice
-//! made in the editor.
+//! The recording index also remembers whether the separate edit must be present.
 
 use crate::still::REST;
 use serde::{Deserialize, Serialize};
@@ -1147,6 +1145,15 @@ pub struct Project {
     pub edit: Edit,
 }
 
+fn expects_edit(folder: &Path) -> io::Result<bool> {
+    #[derive(Deserialize)]
+    struct Index {
+        #[serde(default)]
+        edited: bool,
+    }
+    Ok(read::<Index>(&folder.join(RECORDING))?.edited)
+}
+
 impl Project {
     pub fn unchanged_video(&self) -> bool {
         self.recording.source == SourceKind::Video
@@ -1193,6 +1200,11 @@ impl Project {
         let mut edit = match read::<Edit>(&folder.join(EDIT)) {
             Ok(edit) => edit,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if expects_edit(folder)? {
+                    return Err(invalid(
+                        "The saved edit is missing. Studio cannot open it without risking the loss of privacy covers. Restore edit.json from a backup.",
+                    ));
+                }
                 Edit::new(name_of(folder), &recording)
             }
             Err(error) => {
@@ -1235,6 +1247,9 @@ impl Project {
     pub fn save_first(&self) -> io::Result<bool> {
         let _lock = self.lock_pictures()?;
         let first = !self.folder.join(EDIT).exists();
+        if first && expects_edit(&self.folder)? {
+            return Err(invalid("The saved edit is missing."));
+        }
         if first {
             self.write_edit(&[])?;
         }
@@ -1257,6 +1272,13 @@ impl Project {
             edit: &self.edit,
             history: &steps[steps.len().saturating_sub(MOST)..],
         };
+        // Commit the guard first so a crash cannot leave an unmarked private edit.
+        let index = self.folder.join(RECORDING);
+        if !expects_edit(&self.folder)? {
+            let mut recording: serde_json::Value = read(&index)?;
+            recording["edited"] = true.into();
+            write(&index, &recording)?;
+        }
         write(&self.folder.join(EDIT), &saved)?;
         // Not read any more now that the edit has a history.
         let _ = fs::remove_file(self.folder.join(BEFORE));
@@ -1273,7 +1295,10 @@ impl Project {
         !self.edit.private()
             && match read::<Edit>(&self.folder.join(EDIT)) {
                 Ok(edit) => !edit.private(),
-                Err(e) => e.kind() == io::ErrorKind::NotFound,
+                Err(e) => {
+                    e.kind() == io::ErrorKind::NotFound
+                        && matches!(expects_edit(&self.folder), Ok(false))
+                }
             }
     }
 
@@ -1612,6 +1637,13 @@ mod tests {
             write(&folder.join(BEFORE), &edits[0])?;
             is(edit, steps)?;
         }
+        fs::remove_file(folder.join(EDIT))?;
+        assert!(
+            Project::open(&folder)
+                .unwrap_err()
+                .to_string()
+                .contains("privacy covers")
+        );
         Ok(())
     }
 
