@@ -23,12 +23,12 @@ gstreamer-app = "0.23"
 gstreamer-video = "0.23"
 iced = { git = "https://github.com/enz1m/enzim-iced.git", rev = "92dc4338ea34f685fe5cfb6888bc6ccee76b703b", features = ["advanced", "canvas", "image-without-codecs", "wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "linux-theme-detection", "wayland", "wayland-dlopen", "wayland-decorations", "svg", "a11y", "tokio"], default-features = false }
 base64 = "0.22"
-enzui-agent = { features = ["iced-consumer"], git = "https://github.com/enz1m/enzui.git", rev = "e4eac364c67f5c7074214ce3c3a22a68c1fb2be2" }
-enzui-agent-app = { git = "https://github.com/enz1m/enzui.git", rev = "e4eac364c67f5c7074214ce3c3a22a68c1fb2be2" }
-enzui-ai = { git = "https://github.com/enz1m/enzui.git", rev = "e4eac364c67f5c7074214ce3c3a22a68c1fb2be2" }
-enzui-core = { features = ["accesskit"], git = "https://github.com/enz1m/enzui.git", rev = "e4eac364c67f5c7074214ce3c3a22a68c1fb2be2" }
-enzui-theme = { git = "https://github.com/enz1m/enzui.git", rev = "e4eac364c67f5c7074214ce3c3a22a68c1fb2be2" }
-enzui-widgets = { features = ["application-dbus", "portal-dbus"], git = "https://github.com/enz1m/enzui.git", rev = "e4eac364c67f5c7074214ce3c3a22a68c1fb2be2" }
+enzui-agent = { features = ["iced-consumer"], git = "https://github.com/enz1m/enzui.git", rev = "ff33529b0498faaec0ec323b452744a8a0833f95" }
+enzui-agent-app = { git = "https://github.com/enz1m/enzui.git", rev = "ff33529b0498faaec0ec323b452744a8a0833f95" }
+enzui-ai = { git = "https://github.com/enz1m/enzui.git", rev = "ff33529b0498faaec0ec323b452744a8a0833f95" }
+enzui-core = { features = ["accesskit"], git = "https://github.com/enz1m/enzui.git", rev = "ff33529b0498faaec0ec323b452744a8a0833f95" }
+enzui-theme = { git = "https://github.com/enz1m/enzui.git", rev = "ff33529b0498faaec0ec323b452744a8a0833f95" }
+enzui-widgets = { features = ["application-dbus", "portal-dbus"], git = "https://github.com/enz1m/enzui.git", rev = "ff33529b0498faaec0ec323b452744a8a0833f95" }
 cosmic-text = { git = "https://github.com/enz1m/enzim-cosmic-text.git", rev = "bf7bea0557b43a380a5bbb565cdcee5913afb850" }
 dirs = "5"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
