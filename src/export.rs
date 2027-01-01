@@ -147,11 +147,15 @@ pub fn start(
             Ok(state) => state,
             Err(error) => {
                 eprintln!("export failed: {error}");
-                Export::Failed(if disk_full(error.as_ref()) {
-                    "export-disk-full"
-                } else {
-                    "export-failed"
-                })
+                Export::Failed(
+                    if let Some(failure) = error.downcast_ref::<MediaFailure>() {
+                        failure.0
+                    } else if disk_full(error.as_ref()) {
+                        "export-disk-full"
+                    } else {
+                        "export-failed"
+                    },
+                )
             }
         };
         let _ = send.unbounded_send(state);
@@ -319,6 +323,16 @@ pub fn run(
 
 type Problem = Box<dyn std::error::Error + Send + Sync>;
 
+#[derive(Debug)]
+struct MediaFailure(&'static str);
+
+impl std::fmt::Display for MediaFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::i18n::tr(self.0))
+    }
+}
+impl std::error::Error for MediaFailure {}
+
 // `shared` tells whether frames stayed in memory of the video hardware, which
 // `wanted` allows.
 fn attempt(
@@ -371,18 +385,20 @@ fn attempt(
                 let t = n as f64 * step;
                 let read = match &mut reader {
                     Ok(reader) => {
-                        let picture = reader.at_times(plan.picture_times(t));
-                        // A recording that was cut off has an unreadable end.
-                        let last = picture.as_ref().map_or(0., |picture| picture.time);
-                        let early = last < plan.project().recording.duration - 1.;
-                        match reader.broken().filter(|_| early) {
-                            Some(error) => Err(error.to_owned()),
-                            None => {
-                                picture.ok_or_else(|| "the recording has no pictures".to_owned())
-                            }
+                        let times = plan.picture_times(t);
+                        let picture = reader.at_times(times);
+                        let screen = matches!(
+                            plan.project().recording.source,
+                            SourceKind::Screen | SourceKind::Window
+                        );
+                        if reader.broken().is_some() || (screen && reader.missing_screen(times[0]))
+                        {
+                            Err(MediaFailure("export-picture-lost"))
+                        } else {
+                            picture.ok_or(MediaFailure("export-picture-lost"))
                         }
                     }
-                    Err(error) => Err(error.to_string()),
+                    Err(_) => Err(MediaFailure("export-picture-lost")),
                 };
                 let failed = read.is_err();
                 let read = read.map(|picture| {

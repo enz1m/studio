@@ -304,3 +304,4 @@ look-cancel-label = Cancel
 look-failed = Couldn’t save this look. Try a shorter name or check the available space.
 export-gif-tip = GIF loops without sound. Choose MP4 for audio or longer clips.
 export-measured = { $file } · { $size }
+export-picture-lost = Studio couldn’t read all the pictures. Check the recording and try exporting again.

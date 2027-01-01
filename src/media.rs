@@ -220,10 +220,9 @@ impl Footage {
                 None,
                 6,
             )?,
-            person: camera
-                .exists()
-                .then(|| Reader::open(&camera).ok())
-                .flatten(),
+            person: (project.edit.style.camera.visible && camera.try_exists()?)
+                .then(|| Reader::open(&camera))
+                .transpose()?,
         })
     }
 
@@ -235,6 +234,16 @@ impl Footage {
             .as_ref()
             .and_then(|person| person.broken.as_deref());
         self.screen.broken.as_deref().or(person)
+    }
+
+    pub(crate) fn missing_screen(&self, requested: f64) -> bool {
+        // A live screen sends a keepalive every half second, even when idle.
+        self.screen.ended
+            && self
+                .screen
+                .current
+                .as_ref()
+                .is_none_or(|p| requested > p.time + 1.)
     }
 
     /// The pictures on screen at `t` seconds.
