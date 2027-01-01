@@ -2515,31 +2515,50 @@ fn zooming(editor: &Editor) -> View<'_> {
 }
 
 fn export<'a>(studio: &'a Studio, editor: &'a Editor) -> View<'a> {
+    let mut options = column![].spacing(12);
+    if let Some((_, _, saved)) = &studio.retry_choice {
+        let pages = ["retry-screen", "retry-saved"].map(|key| SwitcherPage::new(key, tr(key)));
+        options = options.push(heading("retry-which")).push(
+            enz_view_switcher(pages.to_vec(), usize::from(*saved), |i| {
+                Message::RetryVersion(i == 1)
+            })
+            .stretch(true)
+            .into_element(),
+        );
+    }
     if editor.pending() && !matches!(studio.export, Some(Export::Running(_))) {
-        return column![
-            heading("privacy-pending"),
-            heading("privacy-kept"),
-            button(
-                if editor.privacy_scanning {
-                    "privacy-wait"
-                } else {
-                    "privacy-review-now"
-                },
-                Message::WaitScan,
-                ButtonKind::Accent
-            ),
-            button(
-                if editor.privacy_scanning {
-                    "privacy-skip"
-                } else {
-                    "privacy-accepted-only"
-                },
-                Message::ExportAccepted,
-                ButtonKind::Secondary
+        return options
+            .push(
+                column![
+                    heading("privacy-pending"),
+                    heading("privacy-kept"),
+                    button(
+                        if editor.privacy_scanning {
+                            "privacy-wait"
+                        } else {
+                            "privacy-review-now"
+                        },
+                        Message::WaitScan,
+                        ButtonKind::Accent
+                    ),
+                    button(
+                        if editor.privacy_scanning {
+                            "privacy-skip"
+                        } else {
+                            "privacy-accepted-only"
+                        },
+                        Message::ExportAccepted,
+                        ButtonKind::Secondary
+                    )
+                ]
+                .spacing(12),
             )
-        ]
-        .spacing(12)
-        .into();
+            .into();
+    }
+    if studio.retry_choice.is_some() {
+        return options
+            .push(button("export-start", Message::Export, ButtonKind::Accent))
+            .into();
     }
     const SIZES: [(u32, &str); 3] = [(1080, "1080p"), (1440, "1440p"), (2160, "4K")];
     const RATES: [(u32, &str); 3] = [(15, "15"), (30, "30"), (60, "60")];

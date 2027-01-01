@@ -310,3 +310,6 @@ video-sound-unreadable = Studio couldn’t import the sound. The original video 
 camera-stopped = Camera stopped. Screen recording continues.
 camera-offline = Camera off
 camera-ended = The camera stopped during recording. Studio kept the screen recording.
+retry-which = Export the version on screen or the one saved when the export started?
+retry-screen = On screen
+retry-saved = Earlier version

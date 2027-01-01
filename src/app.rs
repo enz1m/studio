@@ -262,6 +262,7 @@ pub enum Message {
     ClearAuto,
     Remove,
     RetryExport,
+    RetryVersion(bool),
     Exporting(bool),
     Original(bool),
     ExportSize(u32),
@@ -307,6 +308,7 @@ impl Default for CardMenu {
 
 pub struct Studio {
     pub retry: Option<export::Retry>,
+    pub retry_choice: Option<(crate::project::Recording, Edit, bool)>,
     instance: Option<SingleInstance>,
     pub agent: AgentProcess<Message>,
     pub center: Option<CenterHost<Call>>,
@@ -406,6 +408,7 @@ impl Studio {
             last: None,
             themes,
             retry: export::retry(&folder),
+            retry_choice: None,
             folder,
             library: None,
             interrupted: crate::recovery::interrupted(),
@@ -1558,6 +1561,7 @@ impl Studio {
                     self.settings.original = true;
                     self.naming = None;
                     self.editor = Some(editor);
+                    self.retry_choice = None;
                     self.notice = None;
                     if !matches!(self.export, Some(Export::Running(_))) {
                         self.export = None;
@@ -1567,6 +1571,7 @@ impl Studio {
                 Err(error) => self.notice = Some(format!("{} {error}", tr("unreadable"))),
             },
             Message::Back => {
+                self.retry_choice = None;
                 // An export can still wait for the first edit.
                 let left = self.editor.take().filter(Editor::awaited);
                 self.leaving = left.or(self.leaving.take());
@@ -1619,12 +1624,24 @@ impl Studio {
                     {
                         self.settings = settings;
                         self.export_open = true;
-                        return Task::batch([opened, self.export_edit(Some((recording, edit)))]);
+                        if self.editor.as_ref().is_some_and(|e| {
+                            e.project.edit != edit || e.project.recording != recording
+                        }) {
+                            self.retry_choice = Some((recording, edit, false));
+                            return opened;
+                        }
+                        return Task::batch([opened, self.update(Message::Export)]);
                     }
                     return opened;
                 }
             }
+            Message::RetryVersion(saved) => {
+                if let Some((_, _, choice)) = &mut self.retry_choice {
+                    *choice = saved;
+                }
+            }
             Message::Exporting(open) => {
+                self.retry_choice = None;
                 self.export_open = open;
                 if open && !matches!(self.export, Some(Export::Running(_))) {
                     self.export = None;
@@ -1661,6 +1678,7 @@ impl Studio {
             }
             Message::Copied(copied) => self.copied = copied,
             Message::WaitScan => {
+                self.retry_choice = None;
                 self.export_open = false;
                 self.tab = Tab::Text;
                 if let Some(editor) = &mut self.editor {
@@ -2379,7 +2397,18 @@ impl Studio {
     }
 
     fn export(&mut self) -> Task<Message> {
-        self.export_edit(None)
+        let retry = self
+            .retry_choice
+            .take()
+            .and_then(|(recording, edit, saved)| {
+                if saved {
+                    Some((recording, edit))
+                } else {
+                    let current = &self.editor.as_ref()?.project;
+                    Some((current.recording.clone(), current.edit.clone()))
+                }
+            });
+        self.export_edit(retry)
     }
 
     fn export_edit(&mut self, retry: Option<(crate::project::Recording, Edit)>) -> Task<Message> {
